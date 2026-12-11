@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Internationalization runtime (Phase 7, closing the §14 gap in
-//! `docs/STRATEGY.md` / `docs/ECOSYSTEM.md` where a DIY
+//! `docs/ECOSYSTEM.md` where a DIY
 //! `Context<HashMap<...>>` dictionary was the documented pattern).
 //!
 //! - [`Catalog`] holds translated message templates per locale, with

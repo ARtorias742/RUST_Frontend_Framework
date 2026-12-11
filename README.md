@@ -102,7 +102,7 @@ pub fn start() {
 More examples: `examples/counter`, `todo`, `form`, `hooks`, `spa`, `ssr`,
 `devtools`, `showcase`, `dashboard`, `blog`, `realworld`.
 
-**Note:** The live demo and docs site are **not yet deployed**. See `docs/AUDIT.md`.
+**Note:** The live demo and docs site are **not yet deployed**.
 
 ## Website & VS Code Extension
 
@@ -151,7 +151,7 @@ scripts/check-size.sh             # gzip wasm budget (after release build)
 
 ## Known Gaps (Blocking Real Apps)
 
-- **Error boundaries exist but are platform-limited** — `ErrorBoundary { fallback, on_error }` catches render panics on native/unwind targets and records errors on wasm; under the release profile (`panic="abort"`, and wasm32 std generally) panics abort and cannot be caught. See `docs/STRATEGY.md` §12.
+- **Error boundaries exist but are platform-limited** — `ErrorBoundary { fallback, on_error }` catches render panics on native/unwind targets and records errors on wasm; under the release profile (`panic="abort"`, and wasm32 std generally) panics abort and cannot be caught.
 - **Suspense exists (CSR)** — `Suspense { fallback }` + `use_query_suspend`; suspended subtrees keep state/subscriptions (DOM detached). SSR suspense is inline-fallback only — **no deferred/streaming suspense**, and **no streaming SSR + hydration integration**
 - **Events: per-node listeners** (justified in `ferrum-web` docs; no delegation; passive via `_passive` suffix convention, e.g. `onscroll_passive`). `prevent_default`/`stop_propagation` on `FerrumEvent` are applied to the DOM event. IME/composition passes through as ordinary listeners (dispatch-tested in browser; no real-IME test).
 - **No controlled input cursor preservation** (value property is reset per update)
@@ -171,7 +171,7 @@ scripts/check-size.sh             # gzip wasm budget (after release build)
 - **Safe by default.** No `eval`, escaped SSR, allowlist sanitizer, nonce CSP.
 - **Batteries for the 80%.** Router, data, styling, 44 components, DevTools, SSR — without leaving the Rust crate graph.
 
-**Differentiator under evaluation:** Fine-grained reactivity (signals). Phase 1 prototype measured: propagation ~10× cheaper than a vdom list re-render (excl. DOM writes), bundle only −9% at hello-world scale (bindgen floor dominates). **Not yet the default runtime.** See `docs/SIGNALS_BENCHMARK.md` and `docs/STRATEGY.md`.
+**Differentiator under evaluation:** Fine-grained reactivity (signals). Phase 1 prototype measured: propagation ~10× cheaper than a vdom list re-render (excl. DOM writes), bundle only −9% at hello-world scale (bindgen floor dominates). **Not yet the default runtime.** See `docs/SIGNALS_BENCHMARK.md`.
 
 *It is not trying to be React. It is trying to be the smallest Rust framework that can build a real app without a JS toolchain.*
 

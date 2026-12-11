@@ -105,7 +105,7 @@ First public alpha. The architecture is in place; the API is not stable.
   **Not the default runtime** — measured comparison, limitations
   (prototype `get()` tradeoff, diamond glitches, no view layer yet) and
   the no-go-for-pivot decision: `docs/SIGNALS_BENCHMARK.md`,
-  `docs/STRATEGY.md` §10.
+  the strategy record (§10 of the internal phase log).
 - `ferrum-cli`: `new` (4 templates), `dev` (SSE HMR), `build`
   (`--size-budget`), `check`, `doctor`, `release` (SBOM + gates).
   Registry logic folded in; `ferrum add` source distribution.

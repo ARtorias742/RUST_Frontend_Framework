@@ -4,7 +4,7 @@
 //! # ferrum-actix
 //!
 //! Actix Web integration for Ferrum (Phase 7; Axum was Phase 4 priority
-//! 1, Actix priority 2 — see `docs/STRATEGY.md`). Mirrors `ferrum-axum`:
+//! 1, Actix priority 2). Mirrors `ferrum-axum`:
 //!
 //! - [`ssr_document`] — full HTML document with head entries + optional
 //!   serialized hydration state (`<script id="ferrum-data">`).

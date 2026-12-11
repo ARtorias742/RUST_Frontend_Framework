@@ -1,8 +1,12 @@
-# Docs are not committed (roadmap + dev logs) — except the Phase 0/1
-# decision records, which are deliverables and must be tracked.
+# Docs: public guides below are tracked; everything else under docs/
+# (internal planning/audit notes) stays local and uncommitted.
 /docs/*
-!/docs/AUDIT.md
-!/docs/STRATEGY.md
+!/docs/README.md
+!/docs/LOCAL_DEV.md
+!/docs/RELEASE.md
+!/docs/VERCEL.md
+!/docs/VSCODE_EXTENSION.md
+!/docs/WEBSITE.md
 !/docs/SIGNALS_BENCHMARK.md
 !/docs/DEPLOYMENT.md
 !/docs/MIGRATION.md

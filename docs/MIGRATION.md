@@ -23,7 +23,7 @@ before quoting sizes.
   deps (hashed), and there is no `ref`/`forwardRef` (use the
   `data-ferrum-ref` registry, see ECOSYSTEM.md).
 - There is no JSX tooling, no npm, and no React compatibility layer —
-  that is deliberate (see STRATEGY non-goals). JS libraries are reached
+  that is deliberate (a stated non-goal). JS libraries are reached
   via wasm-bindgen externs.
 - Server components / RSC equivalents do not exist; SSR is one-pass
   string/stream rendering with hydration.
@@ -59,7 +59,7 @@ before quoting sizes.
 
 ## What Ferrum is actually competing on
 
-Per `docs/STRATEGY.md`: smallest *complete* Rust web stack (vdom +
+By design: smallest *complete* Rust web stack (vdom +
 router + data + styling + SSR/hydration + Axum RPC) with no JS
 toolchain in the component code — not React compatibility, not
 native GPU, not the absolute smallest hello-world (the wasm-bindgen

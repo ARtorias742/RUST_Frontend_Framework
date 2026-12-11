@@ -2,7 +2,7 @@
 
 **Status:** Prototype implemented and measured. **Recommendation: NO-GO for
 pivoting the default runtime yet; GO for continuing signals as an opt-in
-prototype.** The size criterion in `docs/STRATEGY.md` is not met (and, with
+prototype.** The original size criterion is not met (and, with
 the current toolchain configuration, is not attainable — see “Bundle floor”).
 The propagation-performance criterion is met in spirit but is not directly
 comparable to a vdom reorder (see caveats).
@@ -83,7 +83,7 @@ Findings:
 
 1. **The floor is the bindgen/std stack, not the framework.** A bare
    hello-world is already ~133 KB gzip in this configuration. The
-   STRATEGY target “< 80 KB hello-world” is therefore unattainable
+   original target “< 80 KB hello-world” is therefore unattainable
    without changing the toolchain pipeline (e.g. `wasm-opt -Oz`,
    `wasm-bindgen --target web` glue differences, or a different
    std/bindgen configuration) — it must be re-derived after Phase 2
@@ -92,7 +92,7 @@ Findings:
    same counter app, and ~36 KB of that is the signals crate + direct-DOM
    code over the bare baseline vs ~54 KB of framework over baseline for
    hooks+vdom. The absolute saving is small because both pay the floor.
-3. The STRATEGY go/no-go criterion “< 100 KB gzip hello-world” is
+3. The original go/no-go criterion “< 100 KB gzip hello-world” is
    **not met** (168,878 B) and could not have been met by any crate on
    this stack. Criterion revised: re-measure after `wasm-opt -Oz` is in
    the size pipeline (Phase 2), comparing all frameworks under the same
