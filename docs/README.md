@@ -2,6 +2,7 @@
 
 Public documentation for Ferrum.
 
+- [Architecture](ARCHITECTURE.md) — crate map and rendering pipeline.
 - [Deployment](DEPLOYMENT.md) — static, SSR, and full-stack deployment.
 - [Ecosystem & interop](ECOSYSTEM.md) — JS interop, platform helpers, component status.
 - [Migration](MIGRATION.md) — moving from JS frameworks / other Rust frameworks.
