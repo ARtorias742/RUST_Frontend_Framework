@@ -65,7 +65,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --workspace --target wasm32-unknown-unknown
+      # ferrum-axum / ferrum-actix are native-only server crates: axum/
+      # actix-web pull tokio's `net` feature, and mio (tokio's backend)
+      # hard-rejects wasm32-unknown-unknown (only wasi/emscripten wasm
+      # targets are supported). Exclude them from the wasm build —
+      # everything wasm-suitable in the workspace still builds.
+      - run: cargo build --workspace --target wasm32-unknown-unknown --exclude ferrum-axum --exclude ferrum-actix
       - name: Size gate (Phase 2 budgets)
         env:
           CARGO_BUILD_JOBS: "4"

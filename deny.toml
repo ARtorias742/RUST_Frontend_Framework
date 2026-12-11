@@ -1,3 +1,23 @@
+[advisories]
+# Two advisories remain open upstream in the actix-web 4.22 stack and
+# cannot be fixed by updating within current semver requirements
+# (actix-http 3.22.x requires h2 ^0.3.27 and cookie ^0.16; the patched
+# h2 0.4.x / cookie 0.18.x lines are precluded). Both are documented
+# non-issues for Ferrum's usage; remove these entries when actix-http
+# moves its requirements.
+ignore = [
+    # h2 (via actix-http, HTTP/2): unbounded empty DATA frames, low
+    # severity. ferrum-actix returns HttpResponse/streaming bodies and
+    # never configures an HTTP/2 listener (server setup is the app's;
+    # default HTTP/1.1 path does not exercise h2 stream handling).
+    { id = "RUSTSEC-2026-0258", reason = "h2 via actix-http 3.22 (requires ^0.3.27, patched only in 0.4.16); ferrum-actix does not enable/serve HTTP/2" },
+    # cookie (via actix-web): private-cookie AES-GCM nonce reuse after
+    # fork(). Ferrum never forks its process and never sets cookies
+    # (signed or private); sessions/auth are the app's job (see
+    # ferrum-axum CSRF docs). Conditions 1-4 of the advisory cannot occur.
+    { id = "RUSTSEC-2026-0594", reason = "cookie via actix-web (requires ^0.16); Ferrum never forks and never uses private cookies" },
+]
+
 [licenses]
 allow = [
   "AGPL-3.0-or-later",

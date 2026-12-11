@@ -17,18 +17,49 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
-static READY_A: AtomicBool = AtomicBool::new(false);
-static READY_B: AtomicBool = AtomicBool::new(false);
-static OUTER_READY: AtomicBool = AtomicBool::new(false);
-static INNER_READY: AtomicBool = AtomicBool::new(false);
+// Thread-local ready flags (NOT statics): tests in this binary run on
+// parallel threads, and shared atomics made the nested-boundary tests
+// race each other (a shell pass could observe the other test's flag).
+// SSR rendering is synchronous on the calling thread, so thread-locals
+// isolate each test exactly.
+thread_local! {
+    static READY_A: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static READY_B: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OUTER_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static INNER_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn ready_a() -> bool {
+    READY_A.with(|c| c.get())
+}
+fn ready_b() -> bool {
+    READY_B.with(|c| c.get())
+}
+fn outer_ready() -> bool {
+    OUTER_READY.with(|c| c.get())
+}
+fn inner_ready() -> bool {
+    INNER_READY.with(|c| c.get())
+}
+fn set_ready_a(v: bool) {
+    READY_A.with(|c| c.set(v));
+}
+fn set_ready_b(v: bool) {
+    READY_B.with(|c| c.set(v));
+}
+fn set_outer_ready(v: bool) {
+    OUTER_READY.with(|c| c.set(v));
+}
+fn set_inner_ready(v: bool) {
+    INNER_READY.with(|c| c.set(v));
+}
 
 #[component]
 fn NeedsA() -> VNode {
-    if READY_A.load(Ordering::SeqCst) {
+    if ready_a() {
         rsx! { p { "a-ready" } }
     } else {
         suspend();
@@ -38,7 +69,7 @@ fn NeedsA() -> VNode {
 
 #[component]
 fn NeedsB() -> VNode {
-    if READY_B.load(Ordering::SeqCst) {
+    if ready_b() {
         rsx! { p { "b-ready" } }
     } else {
         suspend();
@@ -48,7 +79,7 @@ fn NeedsB() -> VNode {
 
 #[component]
 fn InnerBody() -> VNode {
-    if INNER_READY.load(Ordering::SeqCst) {
+    if inner_ready() {
         rsx! { p { "inner-ready" } }
     } else {
         suspend();
@@ -58,7 +89,7 @@ fn InnerBody() -> VNode {
 
 #[component]
 fn OuterBody() -> VNode {
-    if OUTER_READY.load(Ordering::SeqCst) {
+    if outer_ready() {
         rsx! {
             Suspense { fallback: rsx! { p { "inner-loading" } } } {
                 InnerBody {}
@@ -97,7 +128,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 #[test]
 fn non_suspending_tree_is_complete_after_shell() {
-    READY_A.store(true, Ordering::SeqCst);
+    set_ready_a(true);
     let mut stream = DeferredStream::new(|| {
         rsx! {
             Suspense { fallback: rsx! { p { "loading" } } } {
@@ -111,12 +142,12 @@ fn non_suspending_tree_is_complete_after_shell() {
     assert!(stream.is_complete());
     assert_eq!(stream.pending_count(), 0);
     assert!(stream.next_patch().is_none());
-    READY_A.store(false, Ordering::SeqCst);
+    set_ready_a(false);
 }
 
 #[test]
 fn shell_carries_fallback_then_patch_swaps_resolved_content() {
-    READY_A.store(false, Ordering::SeqCst);
+    set_ready_a(false);
     let mut stream = DeferredStream::new(|| {
         rsx! {
             div {
@@ -139,7 +170,7 @@ fn shell_carries_fallback_then_patch_swaps_resolved_content() {
     assert!(stream.next_patch().is_none());
     assert_eq!(stream.pending_count(), 1);
 
-    READY_A.store(true, Ordering::SeqCst);
+    set_ready_a(true);
     let patch = stream.next_patch().expect("resolved patch");
     assert!(
         patch.contains("<template id=\"ferrum-resolved-0\"><p>a-ready</p></template>"),
@@ -151,13 +182,13 @@ fn shell_carries_fallback_then_patch_swaps_resolved_content() {
     assert!(stream.is_complete());
     assert!(stream.next_patch().is_none());
 
-    READY_A.store(false, Ordering::SeqCst);
+    set_ready_a(false);
 }
 
 #[test]
 fn segments_resolve_out_of_order() {
-    READY_A.store(false, Ordering::SeqCst);
-    READY_B.store(false, Ordering::SeqCst);
+    set_ready_a(false);
+    set_ready_b(false);
     let mut stream = DeferredStream::new(|| {
         rsx! {
             div {
@@ -176,7 +207,7 @@ fn segments_resolve_out_of_order() {
     assert_eq!(stream.pending_count(), 2);
 
     // B (second segment) resolves first.
-    READY_B.store(true, Ordering::SeqCst);
+    set_ready_b(true);
     let patch = stream.next_patch().expect("b patch");
     assert!(patch.contains("ferrum-resolved-1"), "{patch}");
     assert!(patch.contains("b-ready"), "{patch}");
@@ -184,20 +215,20 @@ fn segments_resolve_out_of_order() {
     assert_eq!(stream.pending_count(), 1);
     assert!(!stream.is_complete());
 
-    READY_A.store(true, Ordering::SeqCst);
+    set_ready_a(true);
     let patch = stream.next_patch().expect("a patch");
     assert!(patch.contains("ferrum-resolved-0"), "{patch}");
     assert!(patch.contains("a-ready"), "{patch}");
     assert!(stream.is_complete());
 
-    READY_A.store(false, Ordering::SeqCst);
-    READY_B.store(false, Ordering::SeqCst);
+    set_ready_a(false);
+    set_ready_b(false);
 }
 
 #[test]
 fn nested_boundary_announces_when_ancestor_resolves() {
-    OUTER_READY.store(false, Ordering::SeqCst);
-    INNER_READY.store(false, Ordering::SeqCst);
+    set_outer_ready(false);
+    set_inner_ready(false);
     let mut stream = DeferredStream::new(|| {
         rsx! {
             Suspense { fallback: rsx! { p { "outer-loading" } } } {
@@ -213,26 +244,26 @@ fn nested_boundary_announces_when_ancestor_resolves() {
 
     // Inner ready while outer still suspended: outer patch not ready,
     // and the resolved inner content must not leak into the shell.
-    INNER_READY.store(true, Ordering::SeqCst);
+    set_inner_ready(true);
     assert!(stream.next_patch().is_none());
     assert_eq!(stream.pending_count(), 1);
 
     // Outer resolves: its patch carries the (already resolved) inner
     // content inline — no second patch needed.
-    OUTER_READY.store(true, Ordering::SeqCst);
+    set_outer_ready(true);
     let patch = stream.next_patch().expect("outer patch");
     assert!(patch.contains("ferrum-resolved-0"), "{patch}");
     assert!(patch.contains("inner-ready"), "{patch}");
     assert!(stream.is_complete());
 
-    OUTER_READY.store(false, Ordering::SeqCst);
-    INNER_READY.store(false, Ordering::SeqCst);
+    set_outer_ready(false);
+    set_inner_ready(false);
 }
 
 #[test]
 fn nested_boundary_patches_after_ancestor_when_it_resolves_later() {
-    OUTER_READY.store(false, Ordering::SeqCst);
-    INNER_READY.store(false, Ordering::SeqCst);
+    set_outer_ready(false);
+    set_inner_ready(false);
     let mut stream = DeferredStream::new(|| {
         rsx! {
             Suspense { fallback: rsx! { p { "outer-loading" } } } {
@@ -242,7 +273,7 @@ fn nested_boundary_patches_after_ancestor_when_it_resolves_later() {
     });
     let _shell = stream.shell();
 
-    OUTER_READY.store(true, Ordering::SeqCst);
+    set_outer_ready(true);
     let patch = stream.next_patch().expect("outer patch");
     // Outer resolved HTML carries the inner fallback segment.
     assert!(patch.contains("ferrum-seg-1"), "{patch}");
@@ -250,20 +281,20 @@ fn nested_boundary_patches_after_ancestor_when_it_resolves_later() {
     assert_eq!(stream.pending_count(), 1, "inner now announced");
     assert!(!stream.is_complete());
 
-    INNER_READY.store(true, Ordering::SeqCst);
+    set_inner_ready(true);
     let patch = stream.next_patch().expect("inner patch");
     assert!(patch.contains("ferrum-resolved-1"), "{patch}");
     assert!(patch.contains("inner-ready"), "{patch}");
     assert!(stream.is_complete());
 
-    OUTER_READY.store(false, Ordering::SeqCst);
-    INNER_READY.store(false, Ordering::SeqCst);
+    set_outer_ready(false);
+    set_inner_ready(false);
 }
 
 #[test]
 fn finish_with_pumps_until_complete() {
-    OUTER_READY.store(false, Ordering::SeqCst);
-    INNER_READY.store(false, Ordering::SeqCst);
+    set_outer_ready(false);
+    set_inner_ready(false);
     let calls = Rc::new(RefCell::new(0u32));
     let calls2 = calls.clone();
     let out = render_deferred(
@@ -278,8 +309,8 @@ fn finish_with_pumps_until_complete() {
             let mut n = calls2.borrow_mut();
             *n += 1;
             match *n {
-                1 => OUTER_READY.store(true, Ordering::SeqCst),
-                2 => INNER_READY.store(true, Ordering::SeqCst),
+                1 => set_outer_ready(true),
+                2 => set_inner_ready(true),
                 _ => return false,
             }
             true
@@ -291,13 +322,13 @@ fn finish_with_pumps_until_complete() {
     assert!(out.contains("inner-ready"), "{out}");
     assert!(out.contains("ferrum-resolved-1"), "{out}");
 
-    OUTER_READY.store(false, Ordering::SeqCst);
-    INNER_READY.store(false, Ordering::SeqCst);
+    set_outer_ready(false);
+    set_inner_ready(false);
 }
 
 #[test]
 fn finish_with_stops_when_pump_has_no_work() {
-    READY_A.store(false, Ordering::SeqCst);
+    set_ready_a(false);
     let mut stream = DeferredStream::new(|| {
         rsx! {
             Suspense { fallback: rsx! { p { "a-loading" } } } {
@@ -309,7 +340,7 @@ fn finish_with_stops_when_pump_has_no_work() {
     let patches = stream.finish_with(|| false, 4);
     assert!(patches.is_empty());
     assert!(!stream.is_complete());
-    READY_A.store(false, Ordering::SeqCst);
+    set_ready_a(false);
 }
 
 #[test]
