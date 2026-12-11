@@ -38,4 +38,4 @@ pub use vnode::{
 };
 
 // Re-export the proc macros so users only need to depend on `ferrum-core`.
-pub use ferrum_macro::{component, rsx, server};
+pub use ferrum_macro::{component, rsx, server, Route};

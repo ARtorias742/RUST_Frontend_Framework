@@ -30,10 +30,10 @@ done
 
 | Artifact | cargo gzip (B) | budget (B) | wasm-opt -Oz (B) |
 |---|---:|---:|---:|
-| `example_hello_web.wasm` (core+web only, static) | 192,709 (post-Phase-4) | 195,000 | 181,471 (pre-Phase-3) |
-| `example_counter_web.wasm` (hooks counter) | 194,545 (post-Phase-4) | 197,000 | 183,383 (pre-Phase-3) |
-| `example_todo.wasm` | 195,648 (post-Phase-4) | 198,000 | 184,495 (pre-Phase-3) |
-| `example_showcase.wasm` (demo) | 206,515 (post-Phase-4) | 209,000 | 194,726 (pre-Phase-3) |
+| `example_hello_web.wasm` (core+web only, static) | 199,738 (post-Phase-6) | 202,000 | 181,471 (pre-Phase-3) |
+| `example_counter_web.wasm` (hooks counter) | 202,313 (post-Phase-6) | 205,000 | 183,383 (pre-Phase-3) |
+| `example_todo.wasm` | 203,306 (post-Phase-6) | 206,000 | 184,495 (pre-Phase-3) |
+| `example_showcase.wasm` (demo) | 222,008 (post-Phase-6) | 225,000 | 194,726 (pre-Phase-3) |
 | `example_signals_counter_web.wasm` | 169,233 | 175,000 | 166,257 (pre-Phase-3) |
 
 ## Toolchain note

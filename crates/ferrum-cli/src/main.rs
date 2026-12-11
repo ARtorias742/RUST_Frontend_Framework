@@ -16,6 +16,7 @@ fn main() {
         "check" => cmd_check(rest),
         "doctor" => cmd_doctor(),
         "release" => cmd_release(rest),
+        "fmt" => cmd_fmt(rest),
         "add" => cmd_add(rest),
         "list" => cmd_add(&["--list".to_string()]),
         _ => {
@@ -81,7 +82,8 @@ ferrum-web = {{ git = "https://github.com/ARtorias742/RUST_Frontend_Framework"{}
 wasm-bindgen = "0.2"
 web-sys = "0.3"
 {}"#,
-        web_features, template.extra_deps()
+        web_features,
+        template.extra_deps()
     );
     let index_html = r#"<!DOCTYPE html>
 <html lang="en">
@@ -964,4 +966,65 @@ fn cmd_doctor() -> i32 {
     }
     println!("all good — run `ferrum dev`");
     0
+}
+
+fn cmd_fmt(rest: &[String]) -> i32 {
+    let check = rest.iter().any(|a| a == "--check");
+    // 1) Ordinary Rust via cargo fmt.
+    let mut args = vec!["fmt"];
+    if check {
+        args.push("--check");
+    }
+    if run("cargo", &args) != 0 && check {
+        return 1;
+    }
+    // 2) rsx! block re-indent over src/**/*.rs (and top-level *.rs).
+    let mut changed_any = false;
+    fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    // Skip build/vendor dirs.
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if name != "target" && name != "node_modules" {
+                        collect(&p, out);
+                    }
+                } else if p.extension().map(|x| x == "rs").unwrap_or(false) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(Path::new("src"), &mut files);
+    collect(Path::new("."), &mut files);
+    files.sort();
+    files.dedup();
+    for file in files {
+        let Ok(src) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let formatted = ferrum_dev::format::format_rsx_source(&src);
+        if formatted != src {
+            changed_any = true;
+            if check {
+                eprintln!("rsx! formatting differs: {}", file.display());
+            } else {
+                if let Err(e) = std::fs::write(&file, &formatted) {
+                    eprintln!("error writing {}: {e}", file.display());
+                    return 1;
+                }
+                println!("formatted {}", file.display());
+            }
+        }
+    }
+    if check && changed_any {
+        1
+    } else {
+        0
+    }
 }

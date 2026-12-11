@@ -301,3 +301,29 @@ trunk **release** builds currently fail in wasm-opt feature detection
 (`strip=true` vs bulk-memory ops — dev trunk builds work); streaming
 is in-order only, suspense falls back inline; no Actix, no edge
 runtime support. `docs/DEPLOYMENT.md` covers static/SSR deployment.
+
+---
+
+## 14. Phase 5/6 Outcome (DX + ecosystem + UI)
+
+Delivered: `ferrum new` git-dep templates (spa template compile-verified
+against local crates), `ferrum fmt` (cargo fmt + conservative `rsx!`
+re-indenter with tests), `#[derive(Route)]` typed routing
+(`to_path`/`from_path`/`rules()`), `ferrum-web` platform helpers
+(localStorage, node-ref registry + focus, file-upload access,
+WebSocket/EventSource behind features, passive-listener suffix,
+keyboard events on `FerrumEvent`, cursor-preserving controlled
+inputs), `VirtualList`, Tabs keyboard navigation, Modal Escape.
+
+UI redesign: `base_css()` global reset/typography/focus ring in
+ferrum-styling (injected by web + SSR), pseudo-class scoped rules
+(`css_hover!`/`css_focus!`) applied to Button/Input/Table, `--border`
+token fixes, and a redesigned showcase (hero, light/dark toggle,
+responsive card grid, interactive counter/input/tabs). Verified by
+headless-Chrome screenshot and axe-core: **0 violations** on the
+showcase page.
+
+Still open (documented in ECOSYSTEM.md): DOM portals, i18n runtime,
+animation/FLIP runtime, drag-and-drop helpers, IndexedDB wrapper,
+trybuild UI snapshots for `rsx!` errors, state-preserving hot
+patching in `ferrum dev` (rebuild+reload is the current behaviour).

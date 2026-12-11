@@ -14,9 +14,11 @@ BUILD=1
 [ "${1:-}" = "--no-build" ] && BUILD=0
 
 if [ "$BUILD" = 1 ]; then
-  cargo build --release --target wasm32-unknown-unknown \
-    -p example-hello-web -p example-counter-web -p example-todo \
-    -p example-showcase -p example-signals-counter-web
+  # Build separately: a single multi-package cargo invocation unifies
+  # web-sys features across members, inflating every artifact.
+  for p in example-hello-web example-counter-web example-todo example-showcase example-signals-counter-web; do
+    cargo build --release --target wasm32-unknown-unknown -p "$p"
+  done
 fi
 
 python3 - <<'PY'

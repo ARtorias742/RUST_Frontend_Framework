@@ -994,3 +994,248 @@ fn expand_server(item: ItemFn) -> syn::Result<TS2> {
         }
     })
 }
+
+// ---------------------------------------------------------------------------
+// #[derive(Route)]
+// ---------------------------------------------------------------------------
+
+/// Derive type-safe routing for an enum (Phase 5).
+///
+/// ```ignore
+/// #[derive(Route)]
+/// enum AppRoute {
+///     #[route("/")]
+///     Home,
+///     #[route("/users/:id")]
+///     User { id: u64 },
+/// }
+/// AppRoute::User { id: 3 }.to_path()        // "/users/3" (compile-checked)
+/// AppRoute::from_path("/users/3")           // Some(AppRoute::User { id: 3 })
+/// AppRoute::rules(|route, _outlet| match route { … })  // ferrum_router::Rules
+/// ```
+///
+/// Variants must be unit or named-field variants; field types must
+/// implement `FromStr` (params are captured by name from `:param`
+/// segments and parsed). `rules(render)` builds a `ferrum_router::Rules`
+/// whose targets reconstruct the enum from the matched path and call
+/// your render closure.
+#[proc_macro_derive(Route, attributes(route))]
+pub fn derive_route(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as syn::DeriveInput);
+    expand_derive_route(input)
+        .unwrap_or_else(|e| e.to_compile_error())
+        .into()
+}
+
+fn expand_derive_route(input: syn::DeriveInput) -> syn::Result<TS2> {
+    let name = &input.ident;
+    let variants = match &input.data {
+        syn::Data::Enum(data) => &data.variants,
+        _ => {
+            return Err(syn::Error::new_spanned(
+                name,
+                "#[derive(Route)] only supports enums",
+            ))
+        }
+    };
+
+    struct VariantInfo {
+        ident: syn::Ident,
+        pattern: String,
+        fields: Vec<(syn::Ident, syn::Type)>,
+    }
+    let mut infos: Vec<VariantInfo> = Vec::new();
+    for variant in variants {
+        let mut pattern: Option<String> = None;
+        for attr in &variant.attrs {
+            if attr.path().is_ident("route") {
+                let lit: syn::LitStr = attr.parse_args()?;
+                pattern = Some(lit.value());
+            }
+        }
+        let pattern = pattern.ok_or_else(|| {
+            syn::Error::new_spanned(
+                &variant.ident,
+                format!(
+                    "route variant `{}` needs #[route(\"/path\")] ",
+                    variant.ident
+                ),
+            )
+        })?;
+        let fields = match &variant.fields {
+            syn::Fields::Unit => Vec::new(),
+            syn::Fields::Named(named) => named
+                .named
+                .iter()
+                .map(|f| Ok((f.ident.clone().expect("named"), f.ty.clone())))
+                .collect::<syn::Result<Vec<_>>>()?,
+            syn::Fields::Unnamed(_) => {
+                return Err(syn::Error::new_spanned(
+                    &variant.ident,
+                    "Route variants must be unit or named-field variants",
+                ))
+            }
+        };
+        infos.push(VariantInfo {
+            ident: variant.ident.clone(),
+            pattern,
+            fields,
+        });
+    }
+
+    // pattern()
+    let pattern_arms = infos.iter().map(|v| {
+        let id = &v.ident;
+        let pat = &v.pattern;
+        match &v.fields[..] {
+            [] => quote! { Self::#id => #pat },
+            _ => quote! { Self::#id { .. } => #pat },
+        }
+    });
+
+    // to_path(): substitute :param segments with field Display values.
+    let to_path_arms = infos.iter().map(|v| {
+        let id = &v.ident;
+        if v.fields.is_empty() {
+            let pat = &v.pattern;
+            quote! { Self::#id => #pat.to_string() }
+        } else {
+            let mut expr = String::from("\"\"");
+            // Build: segments joined, params via format placeholders in order.
+            let mut fmt = String::new();
+            let mut args: Vec<TS2> = Vec::new();
+            for seg in v.pattern.split('/') {
+                if seg.is_empty() {
+                    continue;
+                }
+                fmt.push('/');
+                if let Some(param) = seg.strip_prefix(':') {
+                    fmt.push_str("{}");
+                    let f = format_ident!("{}", param);
+                    args.push(quote! { #f });
+                } else {
+                    fmt.push_str(seg);
+                }
+            }
+            if fmt.is_empty() {
+                fmt.push('/');
+            }
+            let _ = &mut expr;
+            quote! { Self::#id { #(#args),* } => format!(#fmt, #(#args),*) }
+        }
+    });
+    // NOTE: the destructuring above binds fields by name; format args reuse them.
+
+    // from_path(): try each variant pattern in order.
+    let from_path_arms = infos.iter().map(|v| {
+        let id = &v.ident;
+        let pat = &v.pattern;
+        let segs: Vec<&str> = pat.split('/').filter(|s| !s.is_empty()).collect();
+        let mut checks: Vec<TS2> = Vec::new();
+        let mut _bindings: Vec<TS2> = Vec::new();
+        for (i, seg) in segs.iter().enumerate() {
+            if let Some(param) = seg.strip_prefix(':') {
+                let param_ident = format_ident!("{}", param);
+                checks.push(quote! {
+                    let #param_ident = parts.get(#i)?;
+                });
+                _bindings.push(quote! { #param_ident });
+            } else {
+                checks.push(quote! {
+                    if parts.get(#i) != Some(&#seg) { return None; }
+                });
+            }
+        }
+        let field_inits: Vec<TS2> = v
+            .fields
+            .iter()
+            .map(|(fname, fty)| quote! { #fname: (#fname).parse::<#fty>().ok()? })
+            .collect();
+        let construct = if v.fields.is_empty() {
+            quote! { Self::#id }
+        } else {
+            quote! { Self::#id { #(#field_inits),* } }
+        };
+        let seg_count = segs.len();
+        quote! {
+            if parts.len() == #seg_count {
+                let __matched = (|| -> Option<Self> {
+                    #(#checks)*
+                    Some(#construct)
+                })();
+                if let Some(route) = __matched { return Some(route); }
+            }
+        }
+    });
+
+    // rules(): per-variant adapters.
+    let route_adds = infos.iter().map(|v| {
+        let pat = &v.pattern;
+        quote! { rules = rules.route(#pat, __Adapter { render: render.clone(), pattern: #pat }); }
+    });
+
+    Ok(quote! {
+        impl #name {
+            /// URL pattern for this variant (e.g. `"/users/:id"`).
+            pub fn pattern(&self) -> &'static str {
+                match self {
+                    #(#pattern_arms,)*
+                }
+            }
+
+            /// Compile-checked URL for a typed route value.
+            pub fn to_path(&self) -> String {
+                match self {
+                    #(#to_path_arms,)*
+                }
+            }
+
+            /// Parse a URL path back into a typed route value.
+            pub fn from_path(path: &str) -> Option<Self> {
+                let clean = path.split(['?', '#']).next().unwrap_or(path);
+                let parts: Vec<&str> = clean.split('/').filter(|s| !s.is_empty()).collect();
+                #(#from_path_arms)*
+                let _ = clean;
+                None
+            }
+
+            /// Build `ferrum_router::Rules` from a render closure over
+            /// the typed route. Revisits reconstruction from params via
+            /// pattern substitution (see macro docs).
+            pub fn rules<F>(render: F) -> ::ferrum_router::Rules
+            where
+                F: Fn(Self, ::ferrum_core::VNode) -> ::ferrum_core::VNode + Clone + 'static,
+            {
+                struct __Adapter<F> {
+                    render: F,
+                    pattern: &'static str,
+                }
+                impl<F> ::ferrum_router::RouteTarget for __Adapter<F>
+                where
+                    F: Fn(#name, ::ferrum_core::VNode) -> ::ferrum_core::VNode + Clone + 'static,
+                {
+                    fn render(&self, params: &::ferrum_router::Params, outlet: ::ferrum_core::VNode) -> ::ferrum_core::VNode {
+                        let mut path = String::new();
+                        for seg in self.pattern.split('/') {
+                            if seg.is_empty() { continue; }
+                            path.push('/');
+                            if let Some(p) = seg.strip_prefix(':') {
+                                path.push_str(params.get(p).unwrap_or(""));
+                            } else {
+                                path.push_str(seg);
+                            }
+                        }
+                        if path.is_empty() { path.push('/'); }
+                        match #name::from_path(&path) {
+                            Some(route) => (self.render)(route, outlet),
+                            None => ::ferrum_core::VNode::Empty,
+                        }
+                    }
+                }
+                let mut rules = ::ferrum_router::Rules::new();
+                #(#route_adds)*
+                rules
+            }
+        }
+    })
+}

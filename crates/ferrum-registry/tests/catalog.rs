@@ -20,9 +20,9 @@ fn shipped() -> Registry {
 #[test]
 fn registry_loads_the_full_catalog() {
     let r = shipped();
-    assert_eq!(r.len(), 40);
+    assert_eq!(r.len(), CATALOG.len());
     assert!(r.contains("Button"));
-    assert_eq!(r.active().count(), 40);
+    assert_eq!(r.active().count(), CATALOG.len());
 }
 
 #[test]

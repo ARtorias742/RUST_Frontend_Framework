@@ -61,7 +61,11 @@ pub fn render_document(title: &str, body: &str) -> String {
 /// The caller serializes (e.g. `serde_json::to_string`); `<` is escaped
 /// to `\u003c` so the payload cannot break out of the script element.
 pub fn render_document_with_state(title: &str, body: &str, state_json: Option<&str>) -> String {
-    let styles = ferrum_styling::stylesheet();
+    let styles = format!(
+        "{}\n{}",
+        ferrum_styling::base_css(),
+        ferrum_styling::stylesheet()
+    );
     let entries = ferrum_core::head::head_entries();
     let doc_title = entries
         .iter()

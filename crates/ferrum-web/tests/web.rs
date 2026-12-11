@@ -348,3 +348,126 @@ fn prevent_default_applies_to_dom_event() {
     );
     assert!(ev.default_prevented());
 }
+
+// --- Phase 6: storage, node refs, composition (IME proxy), cursor ----------
+
+#[cfg(feature = "ext")]
+#[wasm_bindgen_test]
+fn storage_roundtrip() {
+    assert!(ferrum_web::storage_available());
+    assert!(ferrum_web::storage_set("ferrum.test.k", "v1"));
+    assert_eq!(
+        ferrum_web::storage_get("ferrum.test.k").as_deref(),
+        Some("v1")
+    );
+    ferrum_web::storage_remove("ferrum.test.k");
+    assert_eq!(ferrum_web::storage_get("ferrum.test.k"), None);
+}
+
+#[cfg(feature = "ext")]
+#[wasm_bindgen_test]
+fn node_ref_registers_and_focuses() {
+    let root = fresh_root();
+    // focus() is a no-op on detached trees: attach this root to <body>
+    // (other tests use detached roots and don't care).
+    web_sys::window()
+        .unwrap()
+        .document()
+        .unwrap()
+        .body()
+        .unwrap()
+        .append_child(&root)
+        .unwrap();
+    let mut r = WebRenderer::new(root.clone());
+    let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+    let clicks2 = clicks.clone();
+    r.render(&rsx! {
+        div {
+            input { type: "text", data-ferrum-ref: "name-input", placeholder: "Name" }
+            button {
+                onclick: move |_e: &ferrum_core::FerrumEvent| {
+                    clicks2.set(clicks2.get() + 1);
+                    ferrum_web::focus_node_ref("name-input");
+                },
+                "focus"
+            }
+        }
+    });
+    let input: HtmlElement = root
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    let button: HtmlElement = root
+        .query_selector("button")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    assert!(ferrum_web::node_ref("name-input").is_some());
+    button.click();
+    let active = web_sys::window()
+        .unwrap()
+        .document()
+        .unwrap()
+        .active_element()
+        .unwrap();
+    assert_eq!(clicks.get(), 1, "button handler did not fire");
+    assert!(
+        active.is_same_node(Some(input.as_ref())),
+        "node_ref focus did not land on input (active={:?})",
+        active.tag_name()
+    );
+    r.unmount();
+    assert!(
+        ferrum_web::node_ref("name-input").is_none(),
+        "node ref leaked after unmount"
+    );
+    let _ = web_sys::window()
+        .unwrap()
+        .document()
+        .unwrap()
+        .body()
+        .unwrap()
+        .remove_child(&root);
+}
+
+#[wasm_bindgen_test]
+fn composition_events_reach_handlers() {
+    // IME proxy: a real IME cannot be driven headlessly, but the
+    // composition lifecycle events must flow through the generic
+    // listener mechanism like any other event.
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let root = fresh_root();
+    let mut r = WebRenderer::new(root.clone());
+    let count = Rc::new(Cell::new(0));
+    let c2 = count.clone();
+    r.render(&rsx! {
+        input {
+            type: "text",
+            oncompositionupdate: move |_e: &ferrum_core::FerrumEvent| c2.set(c2.get() + 1),
+        }
+    });
+    let input: HtmlElement = root.first_child().unwrap().dyn_into().unwrap();
+    let ev = web_sys::Event::new("compositionupdate").unwrap();
+    input.dispatch_event(&ev).unwrap();
+    assert_eq!(count.get(), 1);
+}
+
+#[wasm_bindgen_test]
+fn controlled_input_preserves_cursor_on_value_update() {
+    let root = fresh_root();
+    let mut r = WebRenderer::new(root.clone());
+    r.render(&rsx! { input { type: "text", value: "hello" } });
+    let input: web_sys::HtmlInputElement = root.first_child().unwrap().dyn_into().unwrap();
+    input.set_selection_range(1, 3).unwrap();
+    // Re-render with a changed value: renderer writes the `value`
+    // property; cursor selection must survive the write.
+    r.render(&rsx! { input { type: "text", value: "hello!" } });
+    let input2: web_sys::HtmlInputElement = root.first_child().unwrap().dyn_into().unwrap();
+    assert_eq!(input2.value(), "hello!");
+    assert_eq!(input2.selection_start().unwrap(), Some(1));
+    assert_eq!(input2.selection_end().unwrap(), Some(3));
+}

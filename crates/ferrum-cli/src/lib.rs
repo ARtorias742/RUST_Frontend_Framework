@@ -8,6 +8,7 @@
 //!   (`cargo build --target wasm32-unknown-unknown`) and a `reload` event
 //!   with the measured rebuild time.
 
+pub mod format;
 pub mod registry;
 pub mod server;
 

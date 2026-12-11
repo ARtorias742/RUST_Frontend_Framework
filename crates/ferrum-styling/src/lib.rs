@@ -23,8 +23,14 @@ use std::rc::Rc;
 // Scoped CSS
 // ---------------------------------------------------------------------------
 
+struct CssRule {
+    name: String,
+    css: String,
+    pseudo: &'static str,
+}
+
 thread_local! {
-    static REGISTRY: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+    static REGISTRY: RefCell<Vec<CssRule>> = const { RefCell::new(Vec::new()) };
     static VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -58,17 +64,44 @@ impl std::fmt::Display for ScopedClass {
 /// rsx! { div { class: "{cls}", "hi" } }
 /// ```
 pub fn css(rule: &str) -> ScopedClass {
+    css_pseudo(rule, "")
+}
+
+/// Register a CSS rule scoped to a pseudo-class (e.g. `":hover"`).
+/// The returned class must be applied *in addition to* the base class:
+/// `class="base hovercls"` renders `.hovercls:hover { … }`.
+pub fn css_pseudo(rule: &str, pseudo: &'static str) -> ScopedClass {
     let mut hasher = DefaultHasher::new();
     rule.hash(&mut hasher);
+    pseudo.hash(&mut hasher);
     let name = format!("f{:x}", hasher.finish());
     REGISTRY.with(|r| {
         let mut reg = r.borrow_mut();
-        if !reg.iter().any(|(n, _)| *n == name) {
-            reg.push((name.clone(), rule.to_string()));
+        if !reg.iter().any(|existing| existing.name == name) {
+            reg.push(CssRule {
+                name: name.clone(),
+                css: rule.to_string(),
+                pseudo,
+            });
             VERSION.with(|v| v.set(v.get() + 1));
         }
     });
     ScopedClass(name)
+}
+
+/// Sugar for [`css_pseudo`] with `:hover`.
+pub fn css_hover(rule: &str) -> ScopedClass {
+    css_pseudo(rule, ":hover")
+}
+
+/// Sugar for [`css_pseudo`] with `:focus-visible`.
+pub fn css_focus(rule: &str) -> ScopedClass {
+    css_pseudo(rule, ":focus-visible")
+}
+
+/// Sugar for [`css_pseudo`] with `:active` (press feedback).
+pub fn css_active(rule: &str) -> ScopedClass {
+    css_pseudo(rule, ":active")
 }
 
 /// The full stylesheet for all registered rules.
@@ -76,10 +109,38 @@ pub fn stylesheet() -> String {
     REGISTRY.with(|r| {
         r.borrow()
             .iter()
-            .map(|(n, css)| format!(".{}{{{}}}", n, css))
+            .map(|rule| format!(".{}{}{{{}}}", rule.name, rule.pseudo, rule.css))
             .collect::<Vec<_>>()
             .join("\n")
     })
+}
+
+/// Global base stylesheet (reset, typography, focus ring) injected
+/// before scoped rules by `ferrum-web`/SSR. Uses theme custom
+/// properties with light-theme fallbacks so it also looks sane
+/// without a `ThemeRoot`.
+pub fn base_css() -> &'static str {
+    concat!(
+        "*,*::before,*::after{box-sizing:border-box}\n",
+        "html{-webkit-text-size-adjust:100%}\n",
+        "body{margin:0;font-family:system-ui,-apple-system,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;",
+        "line-height:1.55;color:var(--fg,#111827);background:var(--bg,#ffffff)}\n",
+        "h1,h2,h3,h4,h5,h6,p,ul,ol,figure,blockquote{margin:0}\n",
+        "h1{font-size:2rem;line-height:1.2;letter-spacing:-0.02em;font-weight:700}\n",
+        "h2{font-size:1.3rem;line-height:1.3;font-weight:650}\n",
+        "h3{font-size:1.1rem;line-height:1.35;font-weight:650}\n",
+        "a{color:var(--accent,#2563eb)}\n",
+        "button,input,select,textarea{font:inherit;color:inherit}\n",
+        ":focus-visible{outline:2px solid var(--ring,#93c5fd);outline-offset:2px}\n",
+        "::selection{background:var(--accent,#2563eb);color:#ffffff}\n",
+        "::placeholder{color:var(--muted,#6b7280);opacity:0.75}\n",
+        "html{scroll-behavior:smooth}\n",
+        "::-webkit-scrollbar{width:10px;height:10px}\n",
+        "::-webkit-scrollbar-thumb{background:var(--border,#d1d5db);border-radius:999px}\n",
+        "@keyframes ferrum-pulse{0%,100%{opacity:0.45}50%{opacity:0.9}}\n",
+        "@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}",
+        "*,*::before,*::after{transition:none !important;animation:none !important}}\n",
+    )
 }
 
 /// Registry version (bumps when a new rule is registered).
@@ -99,6 +160,31 @@ pub fn reset_registry() {
 macro_rules! css {
     ($($t:tt)*) => {
         $crate::css(stringify!($($t)*))
+    };
+}
+
+/// Sugar for [`css_hover`]: `css_hover! { filter: brightness(1.08); }`
+/// (apply the returned class alongside the base class).
+#[macro_export]
+macro_rules! css_hover {
+    ($($t:tt)*) => {
+        $crate::css_hover(stringify!($($t)*))
+    };
+}
+
+/// Sugar for [`css_focus`]: `css_focus! { outline: none; }`.
+/// Sugar for [`css_active`].
+#[macro_export]
+macro_rules! css_active {
+    ($($t:tt)*) => {
+        $crate::css_active(stringify!($($t)*))
+    };
+}
+
+#[macro_export]
+macro_rules! css_focus {
+    ($($t:tt)*) => {
+        $crate::css_focus(stringify!($($t)*))
     };
 }
 
@@ -313,6 +399,9 @@ pub struct Theme {
     pub density: Density,
     /// Text direction: "ltr" or "rtl".
     pub dir: &'static str,
+    /// Whether this is a dark theme (drives `color-scheme` so native
+    /// form controls/scrollbars follow the page theme).
+    pub dark: bool,
 }
 
 impl Default for Theme {
@@ -335,6 +424,7 @@ impl Theme {
             radius: "8px".into(),
             density: Density::Comfortable,
             dir: "ltr",
+            dark: false,
         }
     }
 
@@ -351,6 +441,7 @@ impl Theme {
             radius: "8px".into(),
             density: Density::Comfortable,
             dir: "ltr",
+            dark: true,
         }
     }
 
@@ -379,6 +470,15 @@ impl Theme {
         Style::from(self).to_css()
     }
 
+    /// `color-scheme` value for this theme (`"dark"` / `"light"`).
+    pub fn color_scheme(&self) -> &'static str {
+        if self.dark {
+            "dark"
+        } else {
+            "light"
+        }
+    }
+
     /// The same tokens as a renderer-agnostic native style map.
     pub fn native_style(&self) -> NativeStyle {
         NativeStyle {
@@ -393,6 +493,7 @@ impl Theme {
             radius: self.radius.clone(),
             density: self.density,
             dir: self.dir,
+            dark: self.dark,
         }
     }
 }
@@ -411,6 +512,7 @@ pub struct NativeStyle {
     pub radius: String,
     pub density: Density,
     pub dir: &'static str,
+    pub dark: bool,
 }
 
 impl NativeStyle {
@@ -428,6 +530,7 @@ impl NativeStyle {
             radius: self.radius.clone(),
             density: self.density,
             dir: self.dir,
+            dark: self.dark,
         };
         theme.style_string()
     }
@@ -440,6 +543,24 @@ thread_local! {
 /// The global theme context (stable id).
 pub fn theme_context() -> Context<Theme> {
     THEME_CTX.with(|c| c.get_or_init(Context::new).clone())
+}
+
+thread_local! {
+    static CURRENT_THEME: RefCell<Option<Theme>> = const { RefCell::new(None) };
+}
+
+/// Record the theme most recently rendered by `ThemeRoot`.
+/// `ferrum-web` reads this after each commit to apply theme custom
+/// properties (and `color-scheme`) to `<html>`, so the *whole page* —
+/// including `body` background and native form controls — follows
+/// light/dark toggles, not just the themed subtree.
+pub fn set_current_theme(theme: Theme) {
+    CURRENT_THEME.with(|c| *c.borrow_mut() = Some(theme));
+}
+
+/// The last theme recorded via [`set_current_theme`], if any.
+pub fn current_theme() -> Option<Theme> {
+    CURRENT_THEME.with(|c| c.borrow().clone())
 }
 
 /// `useTheme`: the nearest theme (panics without a provider).

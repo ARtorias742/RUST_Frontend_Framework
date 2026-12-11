@@ -12,6 +12,7 @@ pub struct FerrumEvent {
     pub payload: Box<dyn Any>,
     prevented: std::cell::Cell<bool>,
     stopped: std::cell::Cell<bool>,
+    key: Option<String>,
 }
 
 impl FerrumEvent {
@@ -21,7 +22,27 @@ impl FerrumEvent {
             payload,
             prevented: std::cell::Cell::new(false),
             stopped: std::cell::Cell::new(false),
+            key: None,
         }
+    }
+
+    /// Construct with a keyboard key (web backend fills this from
+    /// `KeyboardEvent.key` for keydown/keyup/keypress events).
+    pub fn with_key(
+        event_type: impl Into<String>,
+        key: Option<String>,
+        payload: Box<dyn Any>,
+    ) -> Self {
+        FerrumEvent {
+            key,
+            ..Self::new(event_type, payload)
+        }
+    }
+
+    /// Keyboard key for this event (`"ArrowRight"`, `"Enter"`, `"a"`, …),
+    /// when the platform event carried one.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
     }
 
     /// Downcast the payload to a concrete platform event type.

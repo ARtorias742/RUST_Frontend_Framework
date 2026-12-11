@@ -24,7 +24,15 @@ console_error_panic_hook = "0.1"
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
-web-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+    "KeyboardEvent",
+    "AddEventListenerOptions",
+    "WebSocket",
+    "MessageEvent",
+    "EventSource",
+    "File",
+    "FileList",
+] }
 js-sys = { workspace = true }
 
 [dev-dependencies]
@@ -40,3 +48,7 @@ hydration-data = ["dep:serde", "dep:serde_json"]
 head = []
 # #[server] client transport (ferrum_web::client::call_server).
 server-fn-client = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen-futures"]
+websocket = []
+# localStorage + node-ref registry helpers (ext module).
+ext = []
+event-source = []

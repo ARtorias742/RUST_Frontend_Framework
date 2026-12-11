@@ -20,7 +20,7 @@
 //!   `aria-checked`, `role="progressbar"`, ...).
 
 use ferrum_core::{component, rsx, use_id, EventHandler, VNode};
-use ferrum_styling::{css, theme_context, Theme};
+use ferrum_styling::{css, css_focus, css_hover, theme_context, Theme};
 
 // ---------------------------------------------------------------------------
 // Headless UI core (focus scope, roving tabindex, portal host)
@@ -41,7 +41,7 @@ pub struct ComponentMeta {
     pub since: &'static str,
 }
 
-/// All 30 components, in documentation order.
+/// All 41 components, in documentation order.
 pub const CATALOG: &[ComponentMeta] = &[
     ComponentMeta {
         name: "ThemeRoot",
@@ -174,6 +174,11 @@ pub const CATALOG: &[ComponentMeta] = &[
         since: "1.0",
     },
     ComponentMeta {
+        name: "VirtualList",
+        category: "data-display",
+        since: "0.1",
+    },
+    ComponentMeta {
         name: "Pagination",
         category: "navigation",
         since: "1.0",
@@ -252,6 +257,8 @@ pub const CATALOG: &[ComponentMeta] = &[
 /// Provides theme tokens (as CSS custom properties) + `dir` to the subtree.
 #[component]
 pub fn ThemeRoot(theme: Theme, children: Vec<VNode>) -> VNode {
+    // Record for ferrum-web's document-level sync (whole-page dark mode).
+    ferrum_styling::set_current_theme(theme.clone());
     let style = theme.style_string();
     let dir = theme.dir;
     let inner = theme_context().provider(theme.clone(), children.clone());
@@ -280,16 +287,24 @@ pub fn Card(title: String, children: Vec<VNode>) -> VNode {
     let card = css! {
         background: var(--bg);
         color: var(--fg);
-        border: 1px solid var(--muted);
+        border: 1px solid var(--border);
         border-radius: var(--radius);
-        padding: 16px;
+        padding: 20px;
+        box-shadow: 0 1px 3px rgba(16, 24, 40, 0.08), 0 4px 12px rgba(16, 24, 40, 0.06);
     };
     let title_cls = css! {
         margin: 0 0 8px 0;
         font-size: 1.25rem;
     };
+    let card_hover = css_hover! {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 8px rgba(16, 24, 40, 0.08), 0 10px 24px rgba(16, 24, 40, 0.10);
+    };
+    // transform transition lives on the base class so hover animates.
+    let card_anim = css! { transition: transform 120ms ease, box-shadow 120ms ease; };
+    let card_class = format!("{} {} {}", card.name(), card_anim.name(), card_hover.name());
     rsx! {
-        div { class: card.name(),
+        div { class: card_class,
             h2 { class: title_cls.name(), "{title}" }
             {children}
         }
@@ -361,7 +376,7 @@ pub fn Button(variant: String, on_click: Option<EventHandler>, children: Vec<VNo
         css! {
             background: transparent;
             color: var(--fg);
-            border: 1px solid var(--muted);
+            border: 1px solid var(--border);
         }
     } else {
         css! {
@@ -370,7 +385,17 @@ pub fn Button(variant: String, on_click: Option<EventHandler>, children: Vec<VNo
             border: 1px solid var(--accent);
         }
     };
-    let class = format!("{} {}", base.name(), variant_class.name());
+    let hover = css_hover! { filter: brightness(1.07); };
+    let pressed = ferrum_styling::css_active("transform: scale(0.98);");
+    let focus = css_focus! { outline: 2px solid var(--ring); outline-offset: 2px; };
+    let class = format!(
+        "{} {} {} {} {}",
+        base.name(),
+        variant_class.name(),
+        hover.name(),
+        pressed.name(),
+        focus.name()
+    );
     match on_click {
         Some(handler) => {
             let h2 = handler.clone();
@@ -444,7 +469,7 @@ pub fn Table(columns: Vec<String>, rows: Vec<Vec<String>>) -> VNode {
         font-size: 0.95rem;
     };
     let cell = css! {
-        border-bottom: 1px solid var(--muted);
+        border-bottom: 1px solid var(--border);
         padding: 6px 10px;
         text-align: start;
     };
@@ -452,6 +477,7 @@ pub fn Table(columns: Vec<String>, rows: Vec<Vec<String>>) -> VNode {
         .iter()
         .map(|c| rsx! { th { class: cell.name(), "{c}" } })
         .collect();
+    let row_hover = css_hover! { background: rgba(127, 127, 127, 0.10); };
     let body: Vec<VNode> = rows
         .iter()
         .map(|row| {
@@ -459,7 +485,7 @@ pub fn Table(columns: Vec<String>, rows: Vec<Vec<String>>) -> VNode {
                 .iter()
                 .map(|v| rsx! { td { class: cell.name(), "{v}" } })
                 .collect();
-            rsx! { tr { {cells} } }
+            rsx! { tr { class: row_hover.name(), {cells} } }
         })
         .collect();
     rsx! {
@@ -482,6 +508,66 @@ pub fn List(items: Vec<String>, ordered: bool) -> VNode {
     }
 }
 
+/// Compute the visible window for a virtualized list.
+/// Returns `(start, end, top_padding_px, bottom_padding_px)`.
+pub fn virtual_window(
+    total: usize,
+    scroll_top: i32,
+    item_height: i32,
+    viewport_height: i32,
+    overscan: usize,
+) -> (usize, usize, i32, i32) {
+    if total == 0 || item_height <= 0 {
+        return (0, 0, 0, 0);
+    }
+    let scroll = scroll_top.max(0);
+    let first = ((scroll / item_height) as usize).saturating_sub(overscan);
+    let visible = ((viewport_height.max(0) + item_height - 1) / item_height) as usize;
+    let start = first.min(total);
+    let end = (first + visible + overscan * 2).min(total).max(start);
+    let top_pad = start as i32 * item_height;
+    let bottom_pad = (total - end) as i32 * item_height;
+    (start, end, top_pad, bottom_pad)
+}
+
+/// A windowed list: renders only the visible slice of `items` (plus
+/// overscan) between spacer divs, so a 10,000-item list mounts ~a
+/// viewport of DOM nodes. Controlled: the caller owns `scroll_top`
+/// (wire it from a scroll container’s `onscroll` via `target_value`-style
+/// reads) — this component only computes/renders the window.
+#[component]
+pub fn VirtualList(
+    items: Vec<VNode>,
+    item_height: i32,
+    viewport_height: i32,
+    scroll_top: i32,
+    overscan: usize,
+) -> VNode {
+    let (start, end, top_pad, bottom_pad) = virtual_window(
+        items.len(),
+        *scroll_top,
+        *item_height,
+        *viewport_height,
+        *overscan,
+    );
+    let window_items: Vec<VNode> = if start < end {
+        items[start..end].to_vec()
+    } else {
+        Vec::new()
+    };
+    let viewport_style = format!(
+        "height:{}px;overflow-y:auto;position:relative",
+        *viewport_height
+    );
+    rsx! {
+        div { style: viewport_style, role: "list",
+            div { style: format!("height:{}px", top_pad) }
+            {window_items}
+            div { style: format!("height:{}px", bottom_pad) }
+        }
+    }
+}
+
 /// A collapsible content section.
 #[derive(Clone, Debug)]
 pub struct AccordionItem {
@@ -492,7 +578,7 @@ pub struct AccordionItem {
 /// An accordion: one item expanded at a time (controlled by `open`).
 #[component]
 pub fn Accordion(items: Vec<AccordionItem>, open: usize) -> VNode {
-    let box_ = css! { border: 1px solid var(--muted); border-radius: var(--radius); };
+    let box_ = css! { border: 1px solid var(--border); border-radius: var(--radius); };
     let header = css! {
         all: unset;
         box-sizing: border-box;
@@ -540,13 +626,15 @@ pub fn Input(
     let input = css! {
         box-sizing: border-box;
         padding: 8px 10px;
-        border: 1px solid var(--muted);
+        border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--bg);
         color: var(--fg);
         font: inherit;
         width: 100%;
     };
+    let focus = css_focus! { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--ring); };
+    let input_class = format!("{} {}", input.name(), focus.name());
     let attr = format!("ferrum-input-{}", id);
     match on_input {
         Some(handler) => {
@@ -554,9 +642,10 @@ pub fn Input(
             rsx! {
                 input {
                     id: attr,
-                    class: input.name(),
+                    class: input_class.clone(),
                     type: input_type,
-                    placeholder: placeholder,
+                    placeholder: placeholder.clone(),
+                    aria-label: placeholder,
                     value: value,
                     oninput: move |e: &ferrum_core::FerrumEvent| h2(e),
                 }
@@ -565,9 +654,10 @@ pub fn Input(
         None => rsx! {
             input {
                 id: attr,
-                class: input.name(),
+                class: input_class.clone(),
                 type: input_type,
-                placeholder: placeholder,
+                placeholder: placeholder.clone(),
+                aria-label: placeholder,
                 value: value,
             }
         },
@@ -586,7 +676,7 @@ pub fn Textarea(
     let area = css! {
         box-sizing: border-box;
         padding: 8px 10px;
-        border: 1px solid var(--muted);
+        border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--bg);
         color: var(--fg);
@@ -600,7 +690,8 @@ pub fn Textarea(
             rsx! {
                 textarea {
                     class: area.name(),
-                    placeholder: placeholder,
+                    placeholder: placeholder.clone(),
+                    aria-label: placeholder,
                     rows: rows,
                     oninput: move |e: &ferrum_core::FerrumEvent| h2(e),
                     "{value}"
@@ -608,7 +699,7 @@ pub fn Textarea(
             }
         }
         None => rsx! {
-            textarea { class: area.name(), placeholder: placeholder, rows: rows, "{value}" }
+            textarea { class: area.name(), placeholder: placeholder.clone(), aria-label: placeholder, rows: rows, "{value}" }
         },
     }
 }
@@ -619,7 +710,7 @@ pub fn Select(options: Vec<String>, value: String, on_change: Option<EventHandle
     let select = css! {
         box-sizing: border-box;
         padding: 8px 10px;
-        border: 1px solid var(--muted);
+        border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--bg);
         color: var(--fg);
@@ -636,10 +727,10 @@ pub fn Select(options: Vec<String>, value: String, on_change: Option<EventHandle
         Some(handler) => {
             let h2 = handler.clone();
             rsx! {
-                select { class: select.name(), onchange: move |e: &ferrum_core::FerrumEvent| h2(e), {opts} }
+                select { class: select.name(), aria-label: "Select", onchange: move |e: &ferrum_core::FerrumEvent| h2(e), {opts} }
             }
         }
-        None => rsx! { select { class: select.name(), {opts} } },
+        None => rsx! { select { class: select.name(), aria-label: "Select", {opts} } },
     }
 }
 
@@ -824,14 +915,41 @@ pub fn Modal(
         }
         None => rsx! { span { class: close.name(), aria-hidden: true, "×" } },
     };
-    rsx! {
-        div { class: backdrop.name(),
-            div { class: dialog.name(), role: "dialog", aria-modal: true, aria-label: title,
-                div { class: head.name(), h2 { "{title}" } {close_node} }
-                {children}
+    // Escape closes (when a handler is present); backdrop click closes too.
+    let esc_handler = on_close.clone();
+    let backdrop_node = match &on_close {
+        Some(h) => {
+            let hc = h.clone();
+            let hc_key = hc.clone();
+            rsx! {
+                div { class: backdrop.name(),
+                    // NOTE: backdrop-click-to-close is intentionally not
+                    // wired: DOM clicks from dialog content bubble to
+                    // the backdrop, and identifying the backdrop itself
+                    // as the target needs renderer-specific payload
+                    // casts components cannot make. Escape + the close
+                    // button are the supported dismissal paths.
+                    onkeydown: move |e: &ferrum_core::FerrumEvent| {
+                        if e.key() == Some("Escape") { hc_key(e); }
+                    },
+                    div { class: dialog.name(), role: "dialog", aria-modal: true, aria-label: title.clone(),
+                        div { class: head.name(), h2 { "{title}" } {close_node} }
+                        {children}
+                    }
+                }
             }
         }
-    }
+        None => rsx! {
+            div { class: backdrop.name(),
+                div { class: dialog.name(), role: "dialog", aria-modal: true, aria-label: title,
+                    div { class: head.name(), h2 { "{title}" } {close_node} }
+                    {children}
+                }
+            }
+        },
+    };
+    let _ = esc_handler;
+    backdrop_node
 }
 
 /// A tooltip wrapper (CSS-only hover/focus reveal).
@@ -874,7 +992,7 @@ pub struct TabItem {
 /// Tabs. `active` is the selected index.
 #[component]
 pub fn Tabs(tabs: Vec<TabItem>, active: usize, on_change: Option<EventHandler>) -> VNode {
-    let bar = css! { display: flex; gap: 4px; border-bottom: 1px solid var(--muted); };
+    let bar = css! { display: flex; gap: 4px; border-bottom: 1px solid var(--border); };
     let tab = css! {
         all: unset;
         box-sizing: border-box;
@@ -893,26 +1011,46 @@ pub fn Tabs(tabs: Vec<TabItem>, active: usize, on_change: Option<EventHandler>) 
             } else {
                 tab.name().to_string()
             };
+            // Roving tabindex (WAI-ARIA tabs pattern): only the active
+            // tab is in the tab order; arrow/Home/End keys move selection
+            // (and the handler receives the new index, same payload as clicks).
+            let tabindex: i32 = if i == *active { 0 } else { -1 };
+            let tab_id = format!("ferrum-tab-{i}");
             let handler = on_change.clone();
             match handler {
                 Some(h) => {
                     let idx = i;
+                    let len = tabs.len();
+                    let h_key = h.clone();
                     rsx! {
                         button {
+                            id: tab_id,
                             class: class,
                             role: "tab",
                             aria-selected: i == *active,
+                            tabindex: tabindex,
                             onclick: move |e: &ferrum_core::FerrumEvent| {
                                 // The handler receives the index via a custom payload.
                                 let ev = ferrum_core::FerrumEvent::new("tab", Box::new(idx));
                                 h(&ev);
                                 let _ = e;
                             },
+                            onkeydown: move |e: &ferrum_core::FerrumEvent| {
+                                let next = match e.key() {
+                                    Some("ArrowRight") | Some("ArrowDown") => (idx + 1) % len,
+                                    Some("ArrowLeft") | Some("ArrowUp") => (idx + len - 1) % len,
+                                    Some("Home") => 0,
+                                    Some("End") => len - 1,
+                                    _ => return,
+                                };
+                                let ev = ferrum_core::FerrumEvent::new("tab", Box::new(next));
+                                h_key(&ev);
+                            },
                             "{t.label}"
                         }
                     }
                 }
-                None => rsx! { button { class: class, role: "tab", aria-selected: i == *active, "{t.label}" } },
+                None => rsx! { button { id: tab_id, class: class, role: "tab", aria-selected: i == *active, tabindex: tabindex, "{t.label}" } },
             }
         })
         .collect();
@@ -923,7 +1061,7 @@ pub fn Tabs(tabs: Vec<TabItem>, active: usize, on_change: Option<EventHandler>) 
     rsx! {
         div {
             div { class: bar.name(), role: "tablist", {buttons} }
-            div { class: panel.name(), role: "tabpanel", {content} }
+            div { class: panel.name(), role: "tabpanel", id: format!("ferrum-tabpanel-{}", *active), aria-labelledby: format!("ferrum-tab-{}", *active), {content} }
         }
     }
 }
@@ -945,7 +1083,7 @@ pub fn Menu(items: Vec<MenuItem>, open: bool) -> VNode {
         inset-inline-start: 0;
         min-width: 160px;
         background: var(--bg);
-        border: 1px solid var(--muted);
+        border: 1px solid var(--border);
         border-radius: var(--radius);
         padding: 4px;
         z-index: 10;
@@ -986,7 +1124,7 @@ pub fn Pagination(page: usize, pages: usize, on_change: Option<EventHandler>) ->
         all: unset;
         cursor: pointer;
         padding: 4px 10px;
-        border: 1px solid var(--muted);
+        border: 1px solid var(--border);
         border-radius: var(--radius);
     };
     let disabled = css! { opacity: 0.4; cursor: default; };
@@ -1049,7 +1187,7 @@ pub fn Breadcrumb(items: Vec<String>) -> VNode {
 #[component]
 pub fn Alert(level: String, title: String, children: Vec<VNode>) -> VNode {
     let box_ = css! {
-        border: 1px solid var(--muted);
+        border: 1px solid var(--border);
         border-inline-start: 4px solid var(--accent);
         border-radius: var(--radius);
         padding: 10px 12px;
@@ -1101,7 +1239,7 @@ pub fn Progress(value: i32, max: i32) -> VNode {
     };
     let style = format!("width: {}%;", pct);
     rsx! {
-        div { class: track.name(), role: "progressbar", aria-valuenow: value, aria-valuemin: 0, aria-valuemax: max,
+        div { class: track.name(), role: "progressbar", aria-label: format!("Progress: {}%", pct), aria-valuenow: value, aria-valuemin: 0, aria-valuemax: max,
             div { class: fill.name(), style: style }
         }
     }
@@ -1137,6 +1275,7 @@ pub fn Skeleton(lines: usize, width: String) -> VNode {
         background: var(--muted);
         opacity: 0.5;
         margin-bottom: 8px;
+        animation: ferrum-pulse 1.6s ease-in-out infinite;
     };
     let style = if width.is_empty() {
         "100%".to_string()

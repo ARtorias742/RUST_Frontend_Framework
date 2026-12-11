@@ -17,12 +17,27 @@ First public alpha. The architecture is in place; the API is not stable.
 - `ferrum-web`: `web-sys` backend, `AppHandle`, browser history.
 - `ferrum-testing`: headless DOM + `TestRenderer`.
 - `ferrum-router`, `ferrum-data`, `ferrum-styling`, `ferrum-lazy`.
-- `ferrum-components`: 30 widgets + `CATALOG` + headless behavior
+- `ferrum-components`: 41 widgets + `CATALOG` + headless behavior
   (`FocusScope`, `RovingTabIndex`, `PortalHost`).
 - `ferrum-ssr`: string/writer/stream/document rendering.
 - `ferrum-devtools`: inspector, state timeline, network panel, overlay.
 - `ferrum-security`: HTML sanitizer, CSP builder, no-eval lint.
 - `ferrum`: 0.1 facade + `prelude`.
+- **DX + ecosystem (Phase 5/6)**: `ferrum new` templates now use git
+  deps (work before crates.io publish; spa template compiles verified);
+  `ferrum fmt` (cargo fmt + rsx! re-indenter, `crates/ferrum-cli/src/format.rs`);
+  type-safe routing `#[derive(Route)]` (typed `to_path`/`from_path`/
+  `rules()`); DevTools stays opt-in (separate crate not in minimal apps).
+  Ecosystem: `ferrum-web` storage/node-ref/upload helpers, WebSocket +
+  EventSource helpers (features), passive-listener suffix convention,
+  keyboard `FerrumEvent::key` + controlled-input cursor preservation,
+  `VirtualList` component, Tabs arrow/Home/End keyboard navigation,
+  Modal Escape-to-close, `docs/ECOSYSTEM.md` + `docs/MIGRATION.md`.
+- **UI redesign**: global `base_css()` (reset/typography/focus ring)
+  injected by web+SSR, `css_hover!`/`css_focus!` pseudo-class rules
+  (Button/Input/Table polish, `--border` token fixes), redesigned
+  showcase (hero, theme toggle, card grid, interactive demos);
+  axe-core audit on showcase: 0 violations.
 - **Full-stack (Phase 4)**: new `ferrum-axum` crate (Axum 0.7 SSR
   document/stream handlers, static assets, CSRF-guarded
   `server_fn_route`); `#[server]` macro in `ferrum-macro`

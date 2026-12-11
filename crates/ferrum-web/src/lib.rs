@@ -35,6 +35,13 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::{Element, Event, Node};
 
+#[cfg(feature = "ext")]
+pub mod ext;
+#[cfg(feature = "ext")]
+pub use ext::{
+    focus_node_ref, node_ref, storage_available, storage_get, storage_remove, storage_set,
+};
+
 /// The `web-sys` DOM backend.
 pub struct WebBackend;
 
@@ -66,14 +73,42 @@ impl Renderer for WebBackend {
 
     fn set_attribute(&self, node: &Node, name: &str, value: &str) {
         as_element(node).set_attribute(name, value).ok();
+        #[cfg(feature = "ext")]
+        if name == "data-ferrum-ref" {
+            if let Some(el) = node.dyn_ref::<Element>() {
+                ext::register_node_ref(value, el);
+            }
+        }
     }
 
     fn set_property(&self, node: &Node, name: &str, value: &AttrValue) {
+        // Controlled inputs (Phase 3 leftover): preserve cursor
+        // selection across value writes. Only for <input value=…>.
+        if name == "value" {
+            if let Some(input) = node.dyn_ref::<web_sys::HtmlInputElement>() {
+                let sel = (
+                    input.selection_start().ok().flatten(),
+                    input.selection_end().ok().flatten(),
+                );
+                let js = attr_to_js(value);
+                let _ = js_sys::Reflect::set(node.as_ref(), &name.into(), &js);
+                if let (Some(start), Some(end)) = sel {
+                    let _ = input.set_selection_range(start, end);
+                }
+                return;
+            }
+        }
         let js = attr_to_js(value);
         let _ = js_sys::Reflect::set(node.as_ref(), &name.into(), &js);
     }
 
     fn remove_attribute(&self, node: &Node, name: &str) {
+        #[cfg(feature = "ext")]
+        if name == "data-ferrum-ref" {
+            if let Some(el) = node.dyn_ref::<Element>() {
+                ext::unregister_node_ref(el);
+            }
+        }
         as_element(node).remove_attribute(name).ok();
     }
 
@@ -90,6 +125,12 @@ impl Renderer for WebBackend {
     }
 
     fn remove_child(&self, parent: &Node, child: &Node) {
+        #[cfg(feature = "ext")]
+        if let Some(el) = child.dyn_ref::<Element>() {
+            if el.get_attribute("data-ferrum-ref").is_some() {
+                ext::unregister_node_ref(el);
+            }
+        }
         parent.remove_child(child).ok();
     }
 
@@ -128,7 +169,8 @@ impl Renderer for WebBackend {
         handler: ferrum_core::EventHandler,
     ) -> ListenerHandle {
         let closure = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
-            let fev = FerrumEvent::new(ev.type_(), Box::new(ev.clone()));
+            let key = ev.dyn_ref::<web_sys::KeyboardEvent>().map(|k| k.key());
+            let fev = FerrumEvent::with_key(ev.type_(), key, Box::new(ev.clone()));
             handler(&fev);
             // Apply FerrumEvent flags to the real DOM event (Phase 3).
             if fev.default_prevented() {
@@ -140,9 +182,25 @@ impl Renderer for WebBackend {
         });
         let function: &js_sys::Function = closure.as_ref().unchecked_ref();
         // DOM event types have no `on` prefix: `onclick` -> `click`.
-        let event = name.strip_prefix("on").unwrap_or(name);
-        node.add_event_listener_with_callback(event, function)
-            .expect("add_event_listener");
+        // Alpha convention: a trailing "_passive" (e.g. `onscroll_passive`)
+        // registers a passive listener and is stripped before use.
+        let (event, passive) = match name.strip_suffix("_passive") {
+            Some(stripped) => (stripped.strip_prefix("on").unwrap_or(stripped), true),
+            None => (name.strip_prefix("on").unwrap_or(name), false),
+        };
+        if passive {
+            let opts = web_sys::AddEventListenerOptions::new();
+            opts.set_passive(true);
+            let target: &web_sys::EventTarget = node.unchecked_ref();
+            target
+                .add_event_listener_with_callback_and_add_event_listener_options(
+                    event, function, &opts,
+                )
+                .expect("add_event_listener (passive)");
+        } else {
+            node.add_event_listener_with_callback(event, function)
+                .expect("add_event_listener");
+        }
         ListenerHandle(Box::new((name.to_string(), closure)))
     }
 
@@ -156,7 +214,10 @@ impl Renderer for WebBackend {
         // Must strip the `on` prefix exactly like add_listener does
         // (Phase 3 leak fix: removing "onclick" left the "click"
         // listener attached to the DOM node).
-        let event = name.strip_prefix("on").unwrap_or(&name);
+        let event = name
+            .strip_suffix("_passive")
+            .map(|s| s.strip_prefix("on").unwrap_or(s))
+            .unwrap_or_else(|| name.strip_prefix("on").unwrap_or(&name));
         node.remove_event_listener_with_callback(event, function)
             .ok();
         drop(closure);
@@ -257,6 +318,9 @@ pub trait FerrumEventExt {
     fn target_element(&self) -> Option<Element>;
     /// The target's value (input/select/textarea), if any.
     fn target_value(&self) -> Option<String>;
+    /// Files selected in a file input (`<input type="file">`), if any.
+    /// Empty when the target is not a file input or nothing is selected.
+    fn target_files(&self) -> Vec<web_sys::File>;
 }
 
 impl FerrumEventExt for FerrumEvent {
@@ -284,6 +348,25 @@ impl FerrumEventExt for FerrumEvent {
             return Some(select.value());
         }
         None
+    }
+
+    fn target_files(&self) -> Vec<web_sys::File> {
+        let Some(el) = self.target_element() else {
+            return Vec::new();
+        };
+        let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() else {
+            return Vec::new();
+        };
+        let Some(list) = input.files() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for i in 0..list.length() {
+            if let Some(f) = list.item(i) {
+                out.push(f);
+            }
+        }
+        out
     }
 }
 
@@ -368,7 +451,11 @@ pub fn inject_style_tag(document: &web_sys::Document) {
             el
         }
     };
-    style_el.set_text_content(Some(&ferrum_styling::stylesheet()));
+    style_el.set_text_content(Some(&format!(
+        "{}\n{}",
+        ferrum_styling::base_css(),
+        ferrum_styling::stylesheet()
+    )));
 }
 
 #[cfg(feature = "styling")]
@@ -391,6 +478,28 @@ fn sync_styles() {
 
 #[cfg(not(feature = "styling"))]
 fn sync_styles() {}
+
+/// Apply the current theme's custom properties + `color-scheme` to
+/// `<html>` so the whole page (body background, native controls,
+/// scrollbars) follows light/dark toggles — ThemeRoot's own style
+/// attribute only covers its subtree.
+#[cfg(feature = "styling")]
+fn sync_theme() {
+    if let Some(theme) = ferrum_styling::current_theme() {
+        let doc = document();
+        if let Some(root) = doc.document_element() {
+            let style = format!(
+                "{};color-scheme:{}",
+                theme.style_string(),
+                theme.color_scheme()
+            );
+            let _ = root.set_attribute("style", &style);
+        }
+    }
+}
+
+#[cfg(not(feature = "styling"))]
+fn sync_theme() {}
 
 thread_local! {
     static MANAGED_HEAD: RefCell<Vec<Element>> = const { RefCell::new(Vec::new()) };
@@ -544,6 +653,7 @@ impl AppHandle {
             inner.renderer.render(&vnode);
         }
         sync_styles();
+        sync_theme();
         sync_head();
         let effects = self.inner.borrow().renderer.effects().clone();
         ferrum_core::hooks::flush_effects(&effects);
@@ -563,6 +673,7 @@ impl AppHandle {
             }
         }
         sync_styles();
+        sync_theme();
         sync_head();
         let effects = self.inner.borrow().renderer.effects().clone();
         ferrum_core::hooks::flush_effects(&effects);
@@ -610,6 +721,7 @@ impl AppHandle {
             }
         }
         sync_styles();
+        sync_theme();
         sync_head();
         // Effects run after the commit borrow is dropped: they may re-enter
         // `rerender` (nested update) safely.
@@ -698,4 +810,95 @@ pub mod client {
         serde_json::from_str(&text)
             .map_err(|e| format!("server fn {path}: response decode failed: {e}"))
     }
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket (feature `websocket`) & EventSource (feature `event-source`)
+// ---------------------------------------------------------------------------
+
+/// Message callback for socket/source messages.
+pub type MessageHandler = std::rc::Rc<dyn Fn(String)>;
+
+/// Live WebSocket connection. Dropping the handle drops the message
+/// closure; call [`WebSocketHandle::close`] for a clean close frame.
+#[cfg(feature = "websocket")]
+pub struct WebSocketHandle {
+    inner: web_sys::WebSocket,
+    _on_message: Closure<dyn FnMut(web_sys::MessageEvent)>,
+}
+
+#[cfg(feature = "websocket")]
+impl WebSocketHandle {
+    /// Send a text frame.
+    pub fn send(&self, text: &str) -> Result<(), wasm_bindgen::JsValue> {
+        self.inner.send_with_str(text)
+    }
+    /// Close the connection.
+    pub fn close(&self) {
+        let _ = self.inner.close();
+    }
+    /// Underlying socket (readyState checks, binary sends, …).
+    pub fn inner(&self) -> &web_sys::WebSocket {
+        &self.inner
+    }
+}
+
+/// Connect a WebSocket; `on_message` receives each text message.
+/// (Binary messages are ignored by `as_string` filtering.)
+#[cfg(feature = "websocket")]
+pub fn websocket_connect(
+    url: &str,
+    on_message: MessageHandler,
+) -> Result<WebSocketHandle, wasm_bindgen::JsValue> {
+    let ws = web_sys::WebSocket::new(url)?;
+    let closure =
+        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |ev: web_sys::MessageEvent| {
+            if let Some(text) = ev.data().as_string() {
+                on_message(text);
+            }
+        });
+    ws.set_onmessage(Some(closure.as_ref().unchecked_ref()));
+    Ok(WebSocketHandle {
+        inner: ws,
+        _on_message: closure,
+    })
+}
+
+/// Live Server-Sent Events connection.
+#[cfg(feature = "event-source")]
+pub struct EventSourceHandle {
+    inner: web_sys::EventSource,
+    _on_message: Closure<dyn FnMut(web_sys::MessageEvent)>,
+}
+
+#[cfg(feature = "event-source")]
+impl EventSourceHandle {
+    /// Close the connection.
+    pub fn close(&self) {
+        self.inner.close();
+    }
+    /// Underlying source.
+    pub fn inner(&self) -> &web_sys::EventSource {
+        &self.inner
+    }
+}
+
+/// Connect an `EventSource`; `on_message` receives each event’s data.
+#[cfg(feature = "event-source")]
+pub fn event_source_connect(
+    url: &str,
+    on_message: MessageHandler,
+) -> Result<EventSourceHandle, wasm_bindgen::JsValue> {
+    let source = web_sys::EventSource::new(url)?;
+    let closure =
+        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |ev: web_sys::MessageEvent| {
+            if let Some(text) = ev.data().as_string() {
+                on_message(text);
+            }
+        });
+    source.set_onmessage(Some(closure.as_ref().unchecked_ref()));
+    Ok(EventSourceHandle {
+        inner: source,
+        _on_message: closure,
+    })
 }

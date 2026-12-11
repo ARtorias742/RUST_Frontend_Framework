@@ -367,6 +367,17 @@ impl TestRenderer {
 
     /// Fire the `nth` listener named `event` with a payload (downcast by the
     /// handler via `FerrumEvent::downcast`).
+    /// Fire a keyboard event carrying a `key` (e.g. `"ArrowRight"`).
+    pub fn fire_with_key(&self, event: &str, key: &str, nth: usize) {
+        let handlers = self.collect_listeners(event);
+        let (_, handler) = handlers
+            .into_iter()
+            .nth(nth)
+            .unwrap_or_else(|| panic!("no listener `{}` #{}", event, nth));
+        let fev = FerrumEvent::with_key(event, Some(key.to_string()), Box::new(()));
+        handler(&fev);
+    }
+
     pub fn fire_with(&self, event: &str, nth: usize, payload: Box<dyn Any>) {
         let handlers = self.collect_listeners(event);
         let (_, handler) = handlers

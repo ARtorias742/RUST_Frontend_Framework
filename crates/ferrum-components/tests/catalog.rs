@@ -3,8 +3,12 @@
 use ferrum_components::CATALOG;
 
 #[test]
-fn catalog_has_forty_components() {
-    assert_eq!(CATALOG.len(), 40, "the 1.0 library ships 40 components");
+fn catalog_has_expected_components() {
+    assert_eq!(
+        CATALOG.len(),
+        41,
+        "the library ships 41 components (incl. VirtualList, Phase 6)"
+    );
 }
 
 #[test]

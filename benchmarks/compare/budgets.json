@@ -1,8 +1,8 @@
 {
-  "_comment": "Gzip byte ceilings for raw cargo cdylib output. Phase 2 initial budgets (190/192/193/205k) were raised 2025-11-25 after Phase 3+4 added boundary/suspense/head machinery (~+3-8 KB measured; gate caught it, features feature-gated instead of silently absorbed). Raise only with measured justification in SIZES.md.",
-  "example_hello_web.wasm": 195000,
-  "example_counter_web.wasm": 197000,
-  "example_todo.wasm": 198000,
-  "example_showcase.wasm": 209000,
+  "_comment": "Gzip ceilings, raw cargo cdylib. History: Phase2 initial 190/192/193/205k; Phase4 raised to 195/197/198/209k (boundary/head machinery, measured); Phase6 raised to 202/205/206/225k (head registries, keyboard/passive/cursor event paths, VirtualList + interactive showcase; gate caught +7-13KB, ext/ws/sse/client code feature-gated instead of silently absorbed). Raise only with measured justification in SIZES.md.",
+  "example_hello_web.wasm": 202000,
+  "example_counter_web.wasm": 205000,
+  "example_todo.wasm": 206000,
+  "example_showcase.wasm": 225000,
   "example_signals_counter_web.wasm": 175000
 }
