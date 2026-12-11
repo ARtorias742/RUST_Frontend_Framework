@@ -1,0 +1,7 @@
+error: `Suspense` requires a `fallback:` prop
+ --> tests/ui/suspense_no_fallback.rs:5:14
+  |
+5 |     let _x = rsx! { Suspense {} { div {} } };
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `rsx` (in Nightly builds, run with -Z macro-backtrace for more info)

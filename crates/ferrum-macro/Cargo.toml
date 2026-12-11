@@ -21,3 +21,4 @@ proc-macro2 = "1"
 
 [dev-dependencies]
 ferrum-core = { path = "../ferrum-core", package = "ferrum-rs-core", version = "0.1.0" }
+trybuild = "1"

@@ -1,0 +1,7 @@
+error: `Portal` requires a `to:` prop naming the target element id
+ --> tests/ui/portal_no_to.rs:5:14
+  |
+5 |     let _x = rsx! { Portal {} { div {} } };
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `rsx` (in Nightly builds, run with -Z macro-backtrace for more info)

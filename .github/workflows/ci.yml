@@ -56,7 +56,7 @@ jobs:
         # positional arg (the old form) fails manifest parsing. Verified
         # locally in headless Chrome: 17/17 pass in ferrum-web.
         working-directory: crates/ferrum-web
-        run: wasm-pack test --headless --chrome --firefox --features router,styling,hydration-data,head,server-fn-client,websocket,event-source,ext
+        run: wasm-pack test --headless --chrome --firefox --features router,styling,hydration-data,head,server-fn-client,websocket,event-source,ext,idb
 
   wasm-build:
     runs-on: ubuntu-latest

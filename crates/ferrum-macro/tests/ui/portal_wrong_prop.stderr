@@ -1,0 +1,7 @@
+error: `Portal` accepts only a `to:` prop, got `href`
+ --> tests/ui/portal_wrong_prop.rs:5:14
+  |
+5 |     let _x = rsx! { Portal { href: "x" } { div {} } };
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `rsx` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -32,6 +32,11 @@ use ferrum_styling::{css, css_focus, css_hover, theme_context, Theme};
 pub mod ui_core;
 pub use ui_core::{FocusScope, PortalHost, RovingTabIndex};
 
+pub mod anim;
+pub mod dnd;
+pub use anim::{flip_transform, Rect, Transition};
+pub use dnd::{reorder, reorder_ids, DragSession, Draggable, DropZone};
+
 // ---------------------------------------------------------------------------
 // Catalog
 // ---------------------------------------------------------------------------
@@ -44,7 +49,7 @@ pub struct ComponentMeta {
     pub since: &'static str,
 }
 
-/// All 41 components, in documentation order.
+/// All 44 components, in documentation order.
 pub const CATALOG: &[ComponentMeta] = &[
     ComponentMeta {
         name: "ThemeRoot",
@@ -179,6 +184,21 @@ pub const CATALOG: &[ComponentMeta] = &[
     ComponentMeta {
         name: "VirtualList",
         category: "data-display",
+        since: "0.1",
+    },
+    ComponentMeta {
+        name: "Draggable",
+        category: "interaction",
+        since: "0.1",
+    },
+    ComponentMeta {
+        name: "DropZone",
+        category: "interaction",
+        since: "0.1",
+    },
+    ComponentMeta {
+        name: "Transition",
+        category: "feedback",
         since: "0.1",
     },
     ComponentMeta {

@@ -40,6 +40,8 @@ use web_sys::{Element, Event, Node};
 
 #[cfg(feature = "ext")]
 pub mod ext;
+#[cfg(feature = "idb")]
+pub mod idb;
 #[cfg(feature = "ext")]
 pub use ext::{
     focus_node_ref, node_ref, storage_available, storage_get, storage_remove, storage_set,

@@ -9,8 +9,8 @@ use ferrum_components::CATALOG;
 fn catalog_has_expected_components() {
     assert_eq!(
         CATALOG.len(),
-        41,
-        "the library ships 41 components (incl. VirtualList, Phase 6)"
+        44,
+        "the library ships 44 components (incl. VirtualList, and Phase 7 Draggable/DropZone/Transition)"
     );
 }
 

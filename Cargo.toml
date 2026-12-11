@@ -30,6 +30,7 @@ ferrum-ssr = { path = "crates/ferrum-ssr", version = "0.1.0" }
 ferrum-lazy = { path = "crates/ferrum-lazy", version = "0.1.0" }
 ferrum-signals = { path = "crates/ferrum-signals", version = "0.1.0" }
 ferrum-axum = { path = "crates/ferrum-axum", version = "0.1.0" }
+ferrum-actix = { path = "crates/ferrum-actix", version = "0.1.0" }
 example-shared = { path = "examples/shared" }
 wasm-bindgen = "0.2"
 wasm-bindgen-test = "0.3"

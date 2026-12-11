@@ -372,3 +372,17 @@ Still open after Phase 7: animation/FLIP runtime, drag-and-drop helpers,
 IndexedDB wrapper, exact trybuild snapshots, state-preserving hot
 patching in `ferrum dev`, streaming/deferred SSR suspense, wasm dynamic
 `import()` code splitting (blocked on the component model), Actix.
+
+**Phase 7 second batch (same phase, follow-up):** drag-and-drop helpers
+(`ferrum_components::dnd`: `DragSession`, `Draggable`, `DropZone`,
+`reorder` — catalog 41 → 44 with `Transition`), animation helpers
+(`anim::flip_transform` FLIP math + `Transition` presence, one-frame
+exit pending a timer runtime), IndexedDB wrapper (`ferrum_web::idb`,
+feature `idb`, callback string-KV, wasm-verified), exact `rsx!`
+compile-error snapshots via trybuild (`ferrum-macro/tests/ui`, 4 cases;
+re-bless with `TRYBUILD=overwrite`), and `ferrum-actix` (Actix Web SSR
+document/stream + CSRF-guarded `#[server]` routing + static assets,
+mirroring `ferrum-axum`, 3 tests). Still genuinely blocked, unchanged:
+state-preserving hot patching (needs wasm state transfer), deferred
+streaming suspense (needs async SSR resolution), wasm dynamic-`import()`
+code splitting (needs the component model).

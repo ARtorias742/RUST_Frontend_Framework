@@ -62,7 +62,7 @@ unmount unregisters). Names must be unique in the document at a time.
 | File upload | `FerrumEventExt::target_files()` | `<input type="file" onchange=…>`; pair with `FileReader` via web-sys for reading |
 | WebSocket | `websocket_connect` (feature `websocket`) | Text messages only; handle owns the closure |
 | Server-sent events | `event_source_connect` (feature `event-source`) | `data:` payloads as `String` |
-| IndexedDB | — | Not wrapped; use an interop crate (`idb`) via wasm-bindgen |
+| IndexedDB | Shipped (Phase 7, feature `idb`): `ferrum_web::idb` callback-based string KV (`idb_open/get_str/put_str/delete/clear`); closures are page-lifetime (alpha) |
 
 ## Component-library status (ferrum-components)
 
@@ -71,8 +71,8 @@ unmount unregisters). Names must be unique in the document at a time.
 | Forms + validation | Components exist (`FormField`, inputs with `on_*` handlers); validation logic is yours (state + `FormField` error text) |
 | i18n | Shipped runtime (Phase 7): `ferrum_core::i18n` — `Catalog`/`Translator`, locale fallback chain (`fr-ca → fr → default`), `{placeholder}` interpolation, simplified `zero/one/other` plurals; provide via `i18n_provider`, read via `use_i18n()`. Works CSR/headless/SSR. No CLDR plural rules or date/number formatting (alpha) |
 | A11y helpers | `FocusScope`, `RovingTabIndex`, ARIA roles in widgets; Tabs keyboard (arrows/Home/End) implemented; Modal Escape-to-close; axe audit on showcase: **0 violations** (2025-11-25, axe-core via CDP) |
-| Animations/transitions | CSS transitions via `css!` classes on mount/update; no FLIP/layout animation runtime |
-| Drag and drop | Native HTML5 DnD events pass through generic `on*` listeners (`ondragstart`, `ondragover`, …); no helper |
+| Animations/transitions | `Transition` presence component (enter/exit classes, one-frame exit — no timer runtime yet) + `flip_transform` FLIP math from measured rects (Phase 7); CSS transitions via `css!` classes |
+| Drag and drop | Shipped helpers (Phase 7): `Draggable`/`DropZone` + shared `DragSession` + `reorder`/`reorder_ids` in `ferrum_components::dnd`; drop payload is `(source, target)` |
 | Virtualized lists | `VirtualList` (windowed rendering with spacers; caller owns scroll state) |
 | Portals/modals | Shipped (Phase 7): `Portal { to: "modal-root" } { ... }` renders children into the element with that `id` (web + headless); missing target falls back inline. SSR renders inline; hydration moves DOM into the target. `Modal` component unchanged |
 | File upload | `target_files()` helper (above) |
@@ -82,4 +82,4 @@ unmount unregisters). Names must be unique in the document at a time.
 
 `ferrum add button dialog menu tabs toast` copies styled component
 source into your `src/ui/` (edit freely). The reusable library itself
-lives in `ferrum-components` (41 widgets incl. `VirtualList`).
+lives in `ferrum-components` (44 widgets incl. `VirtualList`, `Draggable`/`DropZone`, `Transition`).

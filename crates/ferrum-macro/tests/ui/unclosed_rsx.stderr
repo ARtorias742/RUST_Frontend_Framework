@@ -1,0 +1,13 @@
+error: this file contains an unclosed delimiter
+ --> tests/ui/unclosed_rsx.rs:6:3
+  |
+4 | fn main() {
+  |           - unclosed delimiter
+5 |     let _x = rsx! { div {
+  |                   -     - this delimiter might not be properly closed...
+  |                   |
+  |                   unclosed delimiter
+6 | }
+  | -^
+  | |
+  | ...as it matches this but it has different indentation

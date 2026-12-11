@@ -35,6 +35,13 @@ First public alpha. The architecture is in place; the API is not stable.
   effects run once with consistent values); `rsx!` compile-fail doctests.
   Tests: `ferrum-testing/tests/phase7.rs` (8), SSR portal/i18n (2),
   signals (16 lib tests incl. zero-glitch diamond).
+- **Phase 7 (second batch)**: drag-and-drop helpers
+  (`ferrum_components::dnd`: `DragSession`/`Draggable`/`DropZone`/
+  `reorder`), animation (`flip_transform` FLIP math + `Transition`
+  presence; catalog now 44 components), IndexedDB wrapper
+  (`ferrum_web::idb`, feature `idb`), trybuild exact `rsx!` error
+  snapshots (`ferrum-macro/tests/ui`), and `ferrum-actix` crate
+  (Actix Web SSR/stream/CSRF-guarded server fns/static assets).
 - **DX + ecosystem (Phase 5/6)**: `ferrum new` templates now use git
   deps (work before crates.io publish; spa template compiles verified);
   `ferrum fmt` (cargo fmt + rsx! re-indenter, `crates/ferrum-cli/src/format.rs`);

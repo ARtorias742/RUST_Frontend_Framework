@@ -260,3 +260,89 @@ fn portal_state_inside_target_keeps_hooks() {
         r.html()
     );
 }
+
+// -- drag-and-drop + transition (Phase 7 second batch) -----------------------
+
+#[test]
+fn drag_and_drop_flow_end_to_end() {
+    use ferrum_components::{DragSession, Draggable, DropZone};
+    use ferrum_core::FerrumEvent;
+    use std::cell::RefCell as StdRefCell;
+    use std::rc::Rc as StdRc;
+
+    let session = StdRc::new(StdRefCell::new(DragSession::new()));
+    let dropped: StdRc<StdRefCell<Vec<(String, String)>>> = StdRc::new(StdRefCell::new(Vec::new()));
+    let dropped2 = dropped.clone();
+    let on_drop: ferrum_core::EventHandler = StdRc::new(move |e: &FerrumEvent| {
+        if let Some(pair) = e.downcast::<(String, String)>() {
+            dropped2.borrow_mut().push(pair.clone());
+        }
+    });
+
+    #[component]
+    fn Board(
+        session: StdRc<StdRefCell<DragSession>>,
+        on_drop: Option<ferrum_core::EventHandler>,
+    ) -> VNode {
+        rsx! {
+            div {
+                DropZone { id: "todo", session: session.clone(), on_drop: None } {
+                    Draggable { id: "task-1", session: session.clone() } {
+                        span { "Task 1" }
+                    }
+                }
+                DropZone { id: "done", session: session.clone(), on_drop: on_drop.clone() } {
+                    span { "Done" }
+                }
+            }
+        }
+    }
+
+    let r = TestRenderer::new();
+    let sess_render = session.clone();
+    let handler_render = on_drop.clone();
+    r.render(move || rsx! { Board { session: sess_render.clone(), on_drop: Some(handler_render.clone()) } });
+    assert!(r.html().contains("Task 1"), "{}", r.html());
+
+    r.fire("dragstart", 0);
+    assert_eq!(session.borrow().source(), Some("task-1"));
+
+    // dragover fires on both zones; the second is "done".
+    r.fire("dragover", 1);
+    assert_eq!(session.borrow().over(), Some("done"));
+
+    r.fire("drop", 1); // drop listeners in tree order: todo=#0, done=#1
+    assert_eq!(
+        dropped.borrow().clone(),
+        vec![("task-1".to_string(), "done".to_string())],
+        "drop payload (source,target); html={}",
+        r.html()
+    );
+}
+
+#[test]
+fn transition_presence_lifecycle() {
+    use ferrum_components::Transition;
+    let show = Rc::new(RefCell::new(true));
+    let s = show.clone();
+    let r = TestRenderer::new();
+    r.render(move || {
+        rsx! {
+            Transition { show: *s.borrow(), enter_class: "enter".to_string(), exit_class: "exit".to_string() } {
+                p { "hi" }
+            }
+        }
+    });
+    assert!(r.html().contains("hi"), "{}", r.html());
+    assert!(
+        r.html().contains("enter"),
+        "enter class applied: {}",
+        r.html()
+    );
+    *show.borrow_mut() = false;
+    r.re_render();
+    assert!(!r.html().contains("hi"), "exited after flush: {}", r.html());
+    *show.borrow_mut() = true;
+    r.re_render();
+    assert!(r.html().contains("hi"), "re-entered: {}", r.html());
+}

@@ -32,6 +32,15 @@ web-sys = { workspace = true, features = [
     "EventSource",
     "File",
     "FileList",
+    "IdbFactory",
+    "IdbDatabase",
+    "IdbOpenDbRequest",
+    "IdbRequest",
+    "IdbTransaction",
+    "IdbObjectStore",
+    "IdbTransactionMode",
+    "DomException",
+    "DomStringList",
 ] }
 js-sys = { workspace = true }
 
@@ -52,3 +61,5 @@ websocket = []
 # localStorage + node-ref registry helpers (ext module).
 ext = []
 event-source = []
+# IndexedDB wrapper (ferrum_web::idb), callback-based string KV.
+idb = []

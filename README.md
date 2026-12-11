@@ -4,7 +4,7 @@
 >
 > Ferrum is a Rust frontend framework with a React-shaped API: `rsx!` +
 > `#[component]`, hooks, keyed reconciliation, SSR/hydration, routing, data,
-> scoped styling, a 41-component library, DevTools, and a native scene-graph
+> scoped styling, a 44-component library, DevTools, and a native scene-graph
 > backend (experimental). This is a **public alpha** to validate the architecture
 > and API with real users. Expect breaking changes before 1.0.
 
@@ -21,7 +21,7 @@ alternative to JS-first frameworks — not a React clone.
 | SSR (string/stream/document) | Working, tested natively |
 | Full-stack (Axum + `#[server]` + hydration state) | Working (`ferrum-axum`, `examples/fullstack`, browser-verified login flow); Actix not implemented |
 | Router + data (`use_query`) | Working, tested natively |
-| Styling + themes + 41 components | Working; axe audit on showcase: **0 violations** (2025-11-25) |
+| Styling + themes + 44 components | Working; axe audit on showcase: **0 violations** (2025-11-25) |
 | DevTools (inspector/timeline/network) | Working; **not stripped from release by default** |
 | Native renderer | **Experimental** — scene graph + a11y tree only; no window/GPU |
 | Signals prototype (`ferrum-signals`, feature `signals`) | Working core (signals/memos/effects); **not the default runtime** — see `docs/SIGNALS_BENCHMARK.md` |
@@ -129,7 +129,7 @@ cd vscode-extension && npm install && npm run build && npm run package
 | `ferrum-router` | Routes, params, redirects, nested layouts |
 | `ferrum-data` | Query cache, dedup, `use_query` |
 | `ferrum-styling` | Scoped CSS, design tokens, themes |
-| `ferrum-components` | 41 widgets + `CATALOG` + headless behavior |
+| `ferrum-components` | 44 widgets + `CATALOG` + headless behavior |
 | `ferrum-ssr` | String/writer/stream/document rendering |
 | `ferrum-cli` | Scaffolding, dev server, build, release gates |
 
@@ -169,7 +169,7 @@ scripts/check-size.sh             # gzip wasm budget (after release build)
 - **Rust end to end.** One language, one type system, no JS bridge in your component code.
 - **Small explicit core.** A tiny VNode IR; web and headless are replaceable backends over one reconciler.
 - **Safe by default.** No `eval`, escaped SSR, allowlist sanitizer, nonce CSP.
-- **Batteries for the 80%.** Router, data, styling, 41 components, DevTools, SSR — without leaving the Rust crate graph.
+- **Batteries for the 80%.** Router, data, styling, 44 components, DevTools, SSR — without leaving the Rust crate graph.
 
 **Differentiator under evaluation:** Fine-grained reactivity (signals). Phase 1 prototype measured: propagation ~10× cheaper than a vdom list re-render (excl. DOM writes), bundle only −9% at hello-world scale (bindgen floor dominates). **Not yet the default runtime.** See `docs/SIGNALS_BENCHMARK.md` and `docs/STRATEGY.md`.
 
