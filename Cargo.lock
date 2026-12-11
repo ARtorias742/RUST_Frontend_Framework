@@ -934,6 +934,7 @@ dependencies = [
 name = "ferrum-ssr"
 version = "0.1.0"
 dependencies = [
+ "ferrum-data",
  "ferrum-rs-core",
  "ferrum-rs-router",
  "ferrum-styling",

@@ -99,6 +99,12 @@ enum MountedNode<N: Clone> {
     Component {
         instance: Rc<Instance>,
         rendered: Box<MountedNode<N>>,
+        /// Key from the `VNode::Component` that created this instance
+        /// (Phase 8): mounted components must expose their key to
+        /// `plan_children` exactly like elements do, otherwise keyed
+        /// component children never match an old child and remount
+        /// (losing hook state) on every update.
+        key: Option<Key>,
     },
     Fragment(Vec<MountedNode<N>>),
     Provider(Vec<MountedNode<N>>),
@@ -150,6 +156,7 @@ impl<N: Clone> MountedNode<N> {
     fn key(&self) -> Option<Key> {
         match self {
             MountedNode::Element(e) => e.key,
+            MountedNode::Component { key, .. } => *key,
             _ => None,
         }
     }
@@ -503,6 +510,7 @@ impl<B: Renderer> TreeRenderer<B> {
                 MountedNode::Component {
                     instance,
                     rendered: Box::new(rendered),
+                    key: c.key,
                 }
             }
             VNode::Fragment(children) => {
@@ -558,13 +566,19 @@ impl<B: Renderer> TreeRenderer<B> {
                     *text = t.clone();
                 }
             }
-            (MountedNode::Component { instance, rendered }, VNode::Component(nc))
-                if instance.name == nc.name =>
-            {
+            (
+                MountedNode::Component {
+                    instance,
+                    rendered,
+                    key,
+                },
+                VNode::Component(nc),
+            ) if instance.name == nc.name => {
                 self.component_stack.borrow_mut().push(instance.id);
                 let r = self.render_component(instance, &nc.props);
                 self.update(parent, rendered, &r);
                 self.component_stack.borrow_mut().pop();
+                *key = nc.key;
                 crate::devtools::report_render(instance.id, instance.name, &instance.hook_infos());
             }
             (MountedNode::Fragment(oc), VNode::Fragment(nc)) => {
@@ -800,6 +814,7 @@ impl<B: Renderer> TreeRenderer<B> {
                 MountedNode::Component {
                     instance,
                     rendered: Box::new(rendered),
+                    key: c.key,
                 }
             }
             VNode::Fragment(children) => {
@@ -928,7 +943,9 @@ impl<B: Renderer> TreeRenderer<B> {
             MountedNode::Text { node, .. } => {
                 self.backend.remove_child(parent, node);
             }
-            MountedNode::Component { instance, rendered } => {
+            MountedNode::Component {
+                instance, rendered, ..
+            } => {
                 instance.unmount(); // run effect cleanups
                 crate::devtools::report_unmount(instance.id, instance.name);
                 self.unmount_node(rendered, parent);

@@ -313,7 +313,13 @@ fn devtools_only_diagnosis_of_unkeyed_state_leak() {
     assert!(after[0].renders > before[0].renders);
     uninstall();
 
-    // 3. Same app with keys: DevTools shows unmount+mount, i.e. fresh state.
+    // 3. Same app with keys: instances are reused BY KEY (Phase 8 fix:
+    //    mounted components store their key, so `plan_children` can
+    //    match them like keyed elements). No unmount/mount happens and
+    //    the instance ids swap positions — the picked state travels
+    //    with item "a" instead of leaking to the new first label.
+    //    (Before the fix this asserted the buggy remount-fresh
+    //    behaviour; that was the reconciler ignoring component keys.)
     let dt = install();
     let r = TestRenderer::new();
     r.render(|| rsx! { KeyedList { labels: labels(&["a", "b"]) } });
@@ -321,19 +327,40 @@ fn devtools_only_diagnosis_of_unkeyed_state_leak() {
     r.re_render();
     let before_keyed = dt.find_by_name("Item");
     r.render(|| rsx! { KeyedList { labels: labels(&["b", "a"]) } });
-
+    let after_keyed = dt.find_by_name("Item");
+    assert_eq!(after_keyed.len(), 2);
+    // Same instance set, no fresh mounts: the records are reused by
+    // key (DOM-level proof that hook state travels with the key is
+    // in ferrum-native/tests/phase8.rs; records carry no sibling
+    // position, so the timeline is the DevTools-visible evidence).
+    let mut ids_before: Vec<u64> = before_keyed.iter().map(|r| r.id).collect();
+    let mut ids_after: Vec<u64> = after_keyed.iter().map(|r| r.id).collect();
+    ids_before.sort_unstable();
+    ids_after.sort_unstable();
+    assert_eq!(ids_after, ids_before, "keyed reorder kept both instances");
+    let picked = after_keyed
+        .iter()
+        .find(|r| r.id == before_keyed[0].id)
+        .expect("picked instance still recorded");
+    assert!(
+        picked.renders > before_keyed[0].renders,
+        "picked instance re-rendered in its new position"
+    );
     let timeline = dt.timeline();
     let keyed_mounts = timeline
         .iter()
         .filter(|e| e.kind == TimelineKind::Mount && e.component_name == Some("Item"))
         .count();
-    assert!(
-        keyed_mounts > before_keyed.len(),
-        "keyed reorder mounts the moved item fresh (state reset): {keyed_mounts} mounts"
+    assert_eq!(
+        keyed_mounts,
+        before_keyed.len(),
+        "keyed reorder remounted nothing: {keyed_mounts} mounts"
     );
     assert!(
-        timeline.iter().any(|e| e.kind == TimelineKind::Unmount),
-        "keyed reorder unmounts the removed instance"
+        !timeline
+            .iter()
+            .any(|e| e.kind == TimelineKind::Unmount && e.component_name == Some("Item")),
+        "keyed reorder unmounted no Item instance"
     );
     uninstall();
 }

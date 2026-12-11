@@ -249,6 +249,18 @@ impl Renderer for NativeBackend {
             listeners.retain(|(i, _, _)| *i != id);
         }
     }
+
+    fn portal_target(&self, from: &NativeNode, target: &str) -> Option<NativeNode> {
+        // Phase 8 parity with web/headless: resolve the target element
+        // by `id` within the same scene-graph tree (walk to the
+        // topmost ancestor as the search root). Missing target keeps
+        // the trait's inline fallback.
+        let mut root = from.clone();
+        while let Some(parent) = root.parent() {
+            root = parent;
+        }
+        find_by_id_rec(&root, target)
+    }
 }
 
 fn set_attr(attrs: &mut Vec<(String, AttrValue)>, name: &str, value: AttrValue) {
@@ -370,6 +382,13 @@ impl NativeApp {
         out
     }
 
+    /// First node (depth-first) with attribute `id == id`, if any.
+    /// The lookup platform adapters use for portal targets, focus,
+    /// and `aria-labelledby` resolution.
+    pub fn find_by_id(&self, id: &str) -> Option<NativeNode> {
+        find_by_id_rec(&self.root, id)
+    }
+
     pub fn text(&self) -> String {
         text_content(&self.root)
     }
@@ -404,13 +423,14 @@ impl NativeApp {
     pub fn a11y_tree(&self) -> A11yNode {
         let mut children = Vec::new();
         for child in self.root.children() {
-            if let Some(node) = a11y_node(&child) {
+            if let Some(node) = a11y_node(&child, &self.root) {
                 children.push(node);
             }
         }
         A11yNode {
             role: "root".to_string(),
             name: String::new(),
+            level: None,
             children,
         }
     }
@@ -446,6 +466,18 @@ fn find_all_rec(node: &NativeNode, tag: &str, out: &mut Vec<NativeNode>) {
     for child in node.children() {
         find_all_rec(&child, tag, out);
     }
+}
+
+fn find_by_id_rec(node: &NativeNode, id: &str) -> Option<NativeNode> {
+    if node.attr("id").map(|v| v.to_string()).as_deref() == Some(id) {
+        return Some(node.clone());
+    }
+    for child in node.children() {
+        if let Some(found) = find_by_id_rec(&child, id) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn text_content(node: &NativeNode) -> String {
@@ -501,23 +533,55 @@ fn escape(s: &str) -> String {
 pub struct A11yNode {
     pub role: String,
     pub name: String,
+    /// Heading level (`h1`..`h6`); `None` for non-headings (Phase 8).
+    pub level: Option<u8>,
     pub children: Vec<A11yNode>,
 }
 
-fn a11y_node(node: &NativeNode) -> Option<A11yNode> {
+fn a11y_node(node: &NativeNode, root: &NativeNode) -> Option<A11yNode> {
     let tag = node.tag()?;
+    // Decorative images (`alt=""` present) and hidden inputs are
+    // excluded from the accessibility tree entirely.
+    if tag == "img" {
+        if let Some(alt) = node.attr("alt") {
+            if alt.to_string().is_empty() {
+                return None;
+            }
+        }
+    }
+    if tag == "input" && node.attr("type").map(|v| v.to_string()).as_deref() == Some("hidden") {
+        return None;
+    }
     let role = role_for(&tag, node);
-    let name = accessible_name(node, &tag, role);
+    let name = accessible_name(node, &tag, role, root);
+    let level = match tag.as_str() {
+        "h1" => Some(1),
+        "h2" => Some(2),
+        "h3" => Some(3),
+        "h4" => Some(4),
+        "h5" => Some(5),
+        "h6" => Some(6),
+        _ => None,
+    };
     let mut children = Vec::new();
     for child in node.children() {
-        if let Some(child) = a11y_node(&child) {
+        if let Some(child) = a11y_node(&child, root) {
             children.push(child);
         }
     }
     Some(A11yNode {
         role: role.to_string(),
         name,
+        level,
         children,
+    })
+}
+
+fn has_accessible_name_attr(node: &NativeNode) -> bool {
+    ["aria-label", "aria-labelledby"].iter().any(|attr| {
+        node.attr(attr)
+            .map(|v| !v.to_string().trim().is_empty())
+            .unwrap_or(false)
     })
 }
 
@@ -528,38 +592,145 @@ fn role_for(tag: &str, node: &NativeNode) -> &'static str {
         "p" => "paragraph",
         "ul" | "ol" => "list",
         "li" => "listitem",
-        "a" => "link",
+        "a" => {
+            if node.attr("href").is_some() {
+                "link"
+            } else {
+                "generic"
+            }
+        }
         "nav" => "navigation",
         "main" => "main",
+        "header" => "banner",
+        "footer" => "contentinfo",
+        "aside" => "complementary",
+        "article" => "article",
+        // Landmarks-by-name only (ARIA): unnamed section/form stay
+        // generic so the tree does not invent landmark noise.
+        "section" => {
+            if has_accessible_name_attr(node) {
+                "region"
+            } else {
+                "generic"
+            }
+        }
+        "form" => {
+            if has_accessible_name_attr(node) {
+                "form"
+            } else {
+                "generic"
+            }
+        }
         "img" => "image",
+        "select" => "combobox",
+        "option" => "option",
+        "textarea" => "textbox",
+        "table" => "table",
+        "tr" => "row",
+        "td" => "cell",
+        "th" => "columnheader",
         "input" => match node.attr("type").map(|v| v.to_string()).as_deref() {
             Some("checkbox") => "checkbox",
             Some("radio") => "radio",
+            Some("range") => "slider",
+            Some("submit" | "button" | "reset") => "button",
             _ => "textbox",
         },
         _ => "generic",
     }
 }
 
-fn accessible_name(node: &NativeNode, tag: &str, role: &str) -> String {
-    if let Some(label) = node.attr("aria-label") {
-        return label.to_string();
+fn is_form_field(tag: &str, role: &str) -> bool {
+    tag == "input" || tag == "textarea" || tag == "select" || role == "slider"
+}
+
+fn label_text_for(node: &NativeNode, root: &NativeNode) -> Option<String> {
+    // Explicit association: <label for="node-id">.
+    if let Some(id) = node.attr("id") {
+        let id = id.to_string();
+        fn find_label(node: &NativeNode, id: &str) -> Option<String> {
+            if node.tag().as_deref() == Some("label")
+                && node.attr("for").map(|v| v.to_string()).as_deref() == Some(id)
+            {
+                let text = text_content(node).trim().to_string();
+                return Some(text);
+            }
+            for child in node.children() {
+                if let Some(t) = find_label(&child, id) {
+                    return Some(t);
+                }
+            }
+            None
+        }
+        if let Some(t) = find_label(root, &id) {
+            if !t.is_empty() {
+                return Some(t);
+            }
+        }
     }
-    // Generic containers are structural; their text is exposed by children.
-    if role == "generic" {
-        return String::new();
+    // Implicit association: wrapping <label>.
+    let mut ancestor = node.parent();
+    while let Some(parent) = ancestor {
+        if parent.tag().as_deref() == Some("label") {
+            let text = text_content(&parent).trim().to_string();
+            return if text.is_empty() { None } else { Some(text) };
+        }
+        ancestor = parent.parent();
+    }
+    None
+}
+
+fn accessible_name(node: &NativeNode, tag: &str, role: &str, root: &NativeNode) -> String {
+    if let Some(label) = node.attr("aria-label") {
+        let label = label.to_string();
+        if !label.trim().is_empty() {
+            return label;
+        }
+    }
+    if let Some(ids) = node.attr("aria-labelledby") {
+        let mut parts: Vec<String> = Vec::new();
+        for id in ids.to_string().split_whitespace() {
+            if let Some(target) = find_by_id_rec(root, id) {
+                let text = text_content(&target).trim().to_string();
+                if !text.is_empty() {
+                    parts.push(text);
+                }
+            }
+        }
+        if !parts.is_empty() {
+            return parts.join(" ");
+        }
     }
     if tag == "img" {
         if let Some(alt) = node.attr("alt") {
             return alt.to_string();
         }
     }
-    let text = text_content(node).trim().to_string();
-    if !text.is_empty() {
-        return text;
+    if is_form_field(tag, role) {
+        if let Some(text) = label_text_for(node, root) {
+            return text;
+        }
+    }
+    // Generic containers are structural; their text is exposed by children.
+    if role == "generic" {
+        return String::new();
+    }
+    if !is_form_field(tag, role) {
+        let text = text_content(node).trim().to_string();
+        if !text.is_empty() {
+            return text;
+        }
     }
     if let Some(value) = node.attr("value") {
         return value.to_string();
+    }
+    if is_form_field(tag, role) {
+        if let Some(placeholder) = node.attr("placeholder") {
+            return placeholder.to_string();
+        }
+    }
+    if let Some(title) = node.attr("title") {
+        return title.to_string();
     }
     String::new()
 }

@@ -17,9 +17,9 @@ hydration, and full-stack server functions (Axum and Actix).
 | `ferrum-data` | Query cache with in-flight dedup, `use_query`, generation-guarded invalidation |
 | `ferrum-styling` | Scoped CSS (`css!`, pseudo-class rules), design tokens/themes, global `base_css()` |
 | `ferrum-components` | 44 accessible widgets + `CATALOG`, headless behavior (focus scope, roving tabindex), drag-and-drop and animation helpers |
-| `ferrum-ssr` | String/writer/chunk/stream/document rendering, head emission, escaping |
+| `ferrum-ssr` | String/writer/chunk/stream/document rendering, head emission, escaping; Phase 8 deferred multi-pass streaming for Suspense (`DeferredStream`: shell segments + out-of-order `<template>`/script patches, caller-pumped) |
 | `ferrum-axum` / `ferrum-actix` | Axum / Actix Web integrations: SSR handlers, streaming, static assets, CSRF-guarded `#[server]` routing |
-| `ferrum-lazy` | Code-splitting boundary (`Lazy` component over a loader future) |
+| `ferrum-lazy` | Code-splitting boundary (`Lazy` component over a loader future; Phase 8 `ChunkCache`/`LazyChunk` dedup+preload and retryable `FallibleLazy`) |
 | `ferrum-signals` | Signals/memos/effects prototype (opt-in facade feature `signals`; not the default runtime) |
 | `ferrum-devtools` | Inspector, state timeline, network panel, overlay (opt-in; keep out of minimal apps) |
 | `ferrum-security` | Allowlist HTML sanitizer, CSP builder, no-eval lint |
@@ -27,7 +27,8 @@ hydration, and full-stack server functions (Axum and Actix).
 | `ferrum-cli` | `ferrum` binary: `new`, `dev` (SSE rebuild+reload server), `build`, `check`, `doctor`, `release`, `add`/`list` source distribution, `fmt` |
 
 `experimental/` holds non-product prototypes (`ferrum-native` scene
-graph, `ferrum-spikes`) that are not part of the supported surface.
+graph — portals by `id` and a fuller accessibility tree since
+Phase 8, `ferrum-spikes`) that are not part of the supported surface.
 
 ## Rendering pipeline
 
@@ -40,6 +41,10 @@ graph, `ferrum-spikes`) that are not part of the supported surface.
    positionally. Components get a stable `Instance` (id + hook slots).
 4. State setters schedule a re-render of the owner instance; effects
    flush after commit, cleanups run before re-runs and on unmount.
+   Keyed children match by key on both elements *and* components
+   (mounted components store their key — Phase 8 fix; previously
+   only elements exposed keys, so keyed components remounted with
+   fresh hook state on every update).
 5. Context providers push values while their subtree renders
    (`use_context`, `use_i18n`, themes).
 

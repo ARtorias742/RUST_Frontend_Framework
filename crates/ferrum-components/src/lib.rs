@@ -34,7 +34,7 @@ pub use ui_core::{FocusScope, PortalHost, RovingTabIndex};
 
 pub mod anim;
 pub mod dnd;
-pub use anim::{flip_transform, Rect, Transition};
+pub use anim::{flip_transform, ExitScheduler, Rect, Transition, TransitionTimed};
 pub use dnd::{reorder, reorder_ids, DragSession, Draggable, DropZone};
 
 // ---------------------------------------------------------------------------

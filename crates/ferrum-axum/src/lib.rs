@@ -11,7 +11,12 @@
 //! - [`ssr_stream`] — same document streamed as in-order chunks
 //!   (document prologue, body chunks via `ferrum_ssr::render_chunks`,
 //!   epilogue). Suspended suspense boundaries render their fallback
-//!   inline — deferred/out-of-order streaming is **not** implemented.
+//!   inline.
+//! - [`ssr_stream_deferred`] — multi-pass streaming (Phase 8): the
+//!   shell carries suspense fallbacks in `ferrum-seg-N` segments; the
+//!   `pump` closure resolves outstanding work between render passes
+//!   and resolved segments are patched in out of order via
+//!   `<template>` + inline script chunks.
 //! - [`server_fn_route`] — mount a `#[server]` handler with a CSRF guard
 //!   (see below).
 //! - [`static_assets`] — serve the built WASM client directory.
@@ -84,6 +89,52 @@ pub fn ssr_stream(title: &str, app: &VNode, state: Option<&serde_json::Value>) -
         Vec::with_capacity(chunks.len() + 2);
     parts.push(Ok(pre.to_string()));
     parts.extend(chunks.into_iter().map(Ok));
+    parts.push(Ok(post.to_string()));
+    let stream = futures_util::stream::iter(parts);
+    axum::body::Body::from_stream(stream).into_response()
+}
+
+/// Stream the document deferred-style (Phase 8): render `render` in
+/// passes via `ferrum_ssr::DeferredStream`. Pass 1's shell (with
+/// suspense fallbacks in `ferrum-seg-N` segments) is the first body
+/// chunk; between passes `pump` resolves outstanding work (return
+/// `false` when no work remains), and patch chunks swapping resolved
+/// segments in are appended, up to `max_passes` passes. Head entries
+/// are collected across all passes (`render_*` registrations dedupe
+/// by key), so the prologue is built last, like [`ssr_stream`].
+///
+/// If the pass budget ends with segments still suspended, their
+/// fallbacks remain in the shell (and the inline patch scripts are
+/// simply absent for them) — raise `max_passes` or keep `pump`
+/// productive until resolution. Rendering happens synchronously in
+/// this call (the app's executor model stays the caller's choice via
+/// `pump`, e.g. draining a `ferrum_data` queue executor).
+pub fn ssr_stream_deferred<F, P>(
+    title: &str,
+    render: F,
+    pump: P,
+    max_passes: usize,
+    state: Option<&serde_json::Value>,
+) -> Response
+where
+    F: FnMut() -> VNode + 'static,
+    P: FnMut() -> bool,
+{
+    let mut stream = ferrum_ssr::DeferredStream::new(render);
+    let shell = stream.shell();
+    let patches = stream.finish_with(pump, max_passes);
+    let state_json = state.map(|v| v.to_string());
+    let template =
+        ferrum_ssr::render_document_with_state(title, "\u{0}BODY\u{0}", state_json.as_deref());
+    let (pre, post) = template
+        .split_once("\u{0}BODY\u{0}")
+        .expect("document template split");
+    let mut parts: Vec<Result<String, std::convert::Infallible>> = Vec::with_capacity(4);
+    parts.push(Ok(pre.to_string()));
+    parts.push(Ok(shell));
+    if !patches.is_empty() {
+        parts.push(Ok(patches));
+    }
     parts.push(Ok(post.to_string()));
     let stream = futures_util::stream::iter(parts);
     axum::body::Body::from_stream(stream).into_response()
@@ -227,5 +278,63 @@ mod tests {
         assert!(text.contains("<h1>Title</h1>"), "{text}");
         assert!(text.contains("<p>body</p>"), "{text}");
         assert!(text.trim_end().ends_with("</html>"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn ssr_stream_deferred_patches_suspended_segment() {
+        use axum::body::to_bytes;
+        use ferrum_core::component;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::OnceLock;
+
+        // Process-wide flag (tests in this crate run threaded): the
+        // pump flips it, the next render pass resolves.
+        static READY: OnceLock<AtomicBool> = OnceLock::new();
+        let ready = READY.get_or_init(|| AtomicBool::new(false));
+        ready.store(false, Ordering::SeqCst);
+
+        #[component]
+        fn Deferred() -> ferrum_core::VNode {
+            if READY
+                .get()
+                .map(|r| r.load(Ordering::SeqCst))
+                .unwrap_or(false)
+            {
+                rsx! { p { "deferred-ready" } }
+            } else {
+                ferrum_core::hooks::suspend();
+                ferrum_core::VNode::Empty
+            }
+        }
+
+        let render = || {
+            rsx! {
+                Suspense { fallback: rsx! { p { "waiting" } } } {
+                    Deferred {}
+                }
+            }
+        };
+        let resp = ssr_stream_deferred(
+            "T",
+            render,
+            || {
+                READY
+                    .get()
+                    .map(|r| r.store(true, Ordering::SeqCst))
+                    .unwrap_or(());
+                true
+            },
+            4,
+            None,
+        );
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(text.starts_with("<!DOCTYPE html>"), "{text}");
+        assert!(text.contains("ferrum-seg-0"), "{text}");
+        assert!(text.contains("waiting"), "{text}");
+        assert!(text.contains("ferrum-resolved-0"), "{text}");
+        assert!(text.contains("deferred-ready"), "{text}");
+        assert!(text.trim_end().ends_with("</html>"), "{text}");
+        ready.store(false, Ordering::SeqCst);
     }
 }

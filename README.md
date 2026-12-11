@@ -18,12 +18,12 @@ alternative to JS-first frameworks — not a React clone.
 | Core IR, `rsx!`, components, hooks | Working, tested natively |
 | Keyed reconciler + hydration | Working, tested natively; **browser hydration not verified** |
 | Web renderer (`web-sys`) | Implemented; **WASM tests not in CI** |
-| SSR (string/stream/document) | Working, tested natively |
-| Full-stack (Axum + `#[server]` + hydration state) | Working (`ferrum-axum`, `examples/fullstack`, browser-verified login flow); Actix not implemented |
+| SSR (string/stream/document) | Working, tested natively; deferred Suspense streaming (Phase 8, `DeferredStream`) also tested natively, browser patch execution not verified |
+| Full-stack (Axum + `#[server]` + hydration state) | Working (`ferrum-axum`, `ferrum-actix`, `examples/fullstack`, browser-verified login flow) |
 | Router + data (`use_query`) | Working, tested natively |
 | Styling + themes + 44 components | Working; axe audit on showcase: **0 violations** (2025-11-25) |
 | DevTools (inspector/timeline/network) | Working; **not stripped from release by default** |
-| Native renderer | **Experimental** — scene graph + a11y tree only; no window/GPU |
+| Native renderer | **Experimental** — scene graph + accessibility tree + portal-by-id (Phase 8); no window/GPU |
 | Signals prototype (`ferrum-signals`, feature `signals`) | Working core (signals/memos/effects); **not the default runtime** — see `docs/SIGNALS_BENCHMARK.md` |
 | Security (sanitizer/CSP) | Basic, **not audited**; fuzz targets exist, not run in CI |
 | Browser matrix / Lighthouse | **Not verified** |
@@ -152,15 +152,15 @@ scripts/check-size.sh             # gzip wasm budget (after release build)
 ## Known Gaps (Blocking Real Apps)
 
 - **Error boundaries exist but are platform-limited** — `ErrorBoundary { fallback, on_error }` catches render panics on native/unwind targets and records errors on wasm; under the release profile (`panic="abort"`, and wasm32 std generally) panics abort and cannot be caught.
-- **Suspense exists (CSR)** — `Suspense { fallback }` + `use_query_suspend`; suspended subtrees keep state/subscriptions (DOM detached). SSR suspense is inline-fallback only — **no deferred/streaming suspense**, and **no streaming SSR + hydration integration**
+- **Suspense exists (CSR)** — `Suspense { fallback }` + `use_query_suspend`; suspended subtrees keep state/subscriptions (DOM detached). SSR suspense has inline fallback (single-pass) plus **deferred multi-pass streaming** (Phase 8: `ferrum_ssr::DeferredStream`, shell `ferrum-seg-N` segments patched out-of-order via `<template>` + inline script; caller pumps its executor between passes) — but the streaming is **caller-driven, not runtime-owned async**, and browser patch execution + streaming-SSR hydration are not yet verified in a browser
 - **Events: per-node listeners** (justified in `ferrum-web` docs; no delegation; passive via `_passive` suffix convention, e.g. `onscroll_passive`). `prevent_default`/`stop_propagation` on `FerrumEvent` are applied to the DOM event. IME/composition passes through as ordinary listeners (dispatch-tested in browser; no real-IME test).
 - **No controlled input cursor preservation** (value property is reset per update)
 - **Memory:** native soak bench + 50× mount/unmount browser leak test (listeners + DOM) pass; **no heap-snapshot proof in a real browser session yet**
 - **Panics:** `ferrum_web::init_panic_hook()` (console.error) is opt-in — call it at startup; it is deliberately not auto-installed in `AppHandle::new` (breaks wasm test harnesses)
 - **Hydration mismatches** now surface as `HydrationStats.warnings` and `console.warn` in debug builds, with client-render recovery per subtree
-- **Server functions exist for Axum** (`#[server]`, CSRF header guard, JSON wire format) — demo-grade auth in the example is in-memory/plain-quoted and must not ship as-is; **no Actix integration**
+- **Server functions exist for Axum and Actix** (`#[server]`, CSRF header guard, JSON wire format) — demo-grade auth in the example is in-memory/plain-quoted and must not ship as-is
 - **Head/meta management exists** (`Title`/`MetaTag`/`LinkTag`, SSR + CSR)
-- **No code splitting** (`ferrum-lazy` exists but no dynamic `import()` integration)
+- **Code-splitting boundary exists** (`ferrum-lazy`: fallback-until-loaded, Phase 8 `ChunkCache` dedup/preload + retryable `FallibleLazy`) — but **no dynamic `import()` integration** yet (needs a bundler pipeline; the loader future is where `import()` plugs in)
 - **Full-stack example exists** (`examples/fullstack/`: Axum + SSR/hydration-primed data + login/register server fns; in-memory demo DB)
 - **No crates.io release**, docs site, or signed artifacts
 

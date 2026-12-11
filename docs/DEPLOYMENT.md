@@ -25,18 +25,25 @@ FERRUM_STATIC_DIR=/path/to/dist-client PORT=3000 ./target/release/example-fullst
 `ssr_document` / `ssr_stream` handlers, `static_assets` (Tower
 `ServeDir`), and `server_fn_route` for `#[server]` functions.
 Streaming is in-order chunk streaming of a pre-rendered tree;
-suspended suspense boundaries emit their fallback inline (no deferred
-streaming yet).
+suspended suspense boundaries emit their fallback inline.
+
+For deferred suspense streaming (Phase 8), use `ssr_stream_deferred`
+(pump + max-passes): the shell carries fallbacks in `ferrum-seg-N`
+segments, the pump closure resolves outstanding work between render
+passes (e.g. drains your executor), and resolved segments are
+patched into the shell out of order (`<template>` + inline script —
+allow `'unsafe-inline'` for those chunks in your CSP, or keep the
+fallbacks). See `ferrum_ssr::DeferredStream` for the protocol.
+
+## Actix
+
+`ferrum-actix` (Phase 7) mirrors `ferrum-axum`: `ssr_document` /
+`ssr_stream` / `ssr_stream_deferred` (Phase 8), `static_assets`, and
+`server_fn_route` with the same `#[server]` wire format
+(`POST /api/<fn>` with JSON args, `x-ferrum-request: 1` header).
 
 ## Edge / Wasm runtimes
 
 Not supported or measured yet. Ferrum’s server path assumes a native
-Axum/tokio process; nothing in `ferrum-axum`/`ferrum-ssr` is tested on
+Axum/Actix process; nothing in `ferrum-axum`/`ferrum-actix`/`ferrum-ssr` is tested on
 edge Wasm runtimes (no threads, no `std::net`). Treat as future work.
-
-## Actix
-
-Not implemented. Axum is the priority-1 integration (Phase 4); an
-Actix adapter would reuse `ferrum_ssr::render_document_with_state`,
-head entries, and the `#[server]` wire format
-(`POST /api/<fn>` with JSON args, `x-ferrum-request: 1` header).

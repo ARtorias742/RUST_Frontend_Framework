@@ -71,12 +71,14 @@ unmount unregisters). Names must be unique in the document at a time.
 | Forms + validation | Components exist (`FormField`, inputs with `on_*` handlers); validation logic is yours (state + `FormField` error text) |
 | i18n | Shipped runtime (Phase 7): `ferrum_core::i18n` — `Catalog`/`Translator`, locale fallback chain (`fr-ca → fr → default`), `{placeholder}` interpolation, simplified `zero/one/other` plurals; provide via `i18n_provider`, read via `use_i18n()`. Works CSR/headless/SSR. No CLDR plural rules or date/number formatting (alpha) |
 | A11y helpers | `FocusScope`, `RovingTabIndex`, ARIA roles in widgets; Tabs keyboard (arrows/Home/End) implemented; Modal Escape-to-close; axe audit on showcase: **0 violations** (2025-11-25, axe-core via CDP) |
-| Animations/transitions | `Transition` presence component (enter/exit classes, one-frame exit — no timer runtime yet) + `flip_transform` FLIP math from measured rects (Phase 7); CSS transitions via `css!` classes |
+| Animations/transitions | `Transition` presence component (enter/exit classes, one-frame exit) + `TransitionTimed` (Phase 8: real `exit_ms` duration via injected `ExitScheduler` — `window.setTimeout` adapter on web, manual queue in tests; re-enter cancels the pending removal) + `flip_transform` FLIP math from measured rects (Phase 7); CSS transitions via `css!` classes |
 | Drag and drop | Shipped helpers (Phase 7): `Draggable`/`DropZone` + shared `DragSession` + `reorder`/`reorder_ids` in `ferrum_components::dnd`; drop payload is `(source, target)` |
 | Virtualized lists | `VirtualList` (windowed rendering with spacers; caller owns scroll state) |
 | Portals/modals | Shipped (Phase 7): `Portal { to: "modal-root" } { ... }` renders children into the element with that `id` (web + headless); missing target falls back inline. SSR renders inline; hydration moves DOM into the target. `Modal` component unchanged |
 | File upload | `target_files()` helper (above) |
 | WebSocket/SSE | Helpers above |
+| Code splitting | `ferrum-lazy` (Phase 8 hardened): `Lazy` fallback boundary, `LazyChunk` over a shared `ChunkCache` (deduplicated in-flight loads, `preload()` for hover/intent, synchronous cache hits on remount), `FallibleLazy` with typed error fallback + `attempt`-prop retry. Still needs a bundler/dynamic-`import()` pipeline on web — the loader future is the plug-in point |
+| Streaming SSR suspense | `ferrum_ssr::DeferredStream` (Phase 8): multi-pass render, shell fallbacks in `ferrum-seg-N` segments, caller pumps its executor between passes, resolved segments patched out of order (`<template>` + inline script; CSP needs `'unsafe-inline'` for patch chunks). Wired as `ssr_stream_deferred` in `ferrum-axum`/`ferrum-actix`. Caller-driven, not runtime-owned async streaming |
 
 ## Source-distributed components
 

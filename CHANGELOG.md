@@ -35,6 +35,34 @@ First public alpha. The architecture is in place; the API is not stable.
   effects run once with consistent values); `rsx!` compile-fail doctests.
   Tests: `ferrum-testing/tests/phase7.rs` (8), SSR portal/i18n (2),
   signals (16 lib tests incl. zero-glitch diamond).
+- **Deferred rendering (Phase 8)**: streaming SSR suspense
+  (`ferrum_ssr::DeferredStream`/`render_deferred`: multi-pass render
+  where the shell carries suspended fallbacks in `ferrum-seg-N`
+  segments and resolved segments are patched in out of order via
+  `<template>` + inline script chunks; the caller pumps its executor
+  between passes, e.g. draining a `ferrum_data` queue; single-pass
+  `render_to_string`/`render_stream` behaviour unchanged), wired as
+  `ssr_stream_deferred` in both `ferrum-axum` and `ferrum-actix`;
+  `ferrum-lazy` hardening (`ChunkCache` shared/deduplicating chunk
+  loads with `preload` + `LazyChunk`, retryable `FallibleLazy` with
+  typed error fallback — `attempt` prop bump reloads); timed exit
+  presence (`TransitionTimed` + injected `ExitScheduler`, the timer
+  runtime `Transition` was waiting for); native backend parity
+  (`ferrum-native` portal targets resolved by `id`, fuller
+  accessibility tree — landmarks, heading levels,
+  `aria-labelledby`/`label` name resolution, decorative `img`/`hidden`
+  exclusion — and `NativeApp::find_by_id`); **reconciler bug fix**:
+  mounted components now store their `key`, so keyed *component*
+  children actually match by key in `plan_children` (previously only
+  elements exposed keys, so keyed components remounted with fresh
+  hook state on every update — all backends). Tests:
+  `ferrum-ssr/tests/phase8.rs` (9, incl. `use_query_suspend` across
+  passes), `ferrum-lazy/tests/phase8.rs` (5), `ferrum-testing/tests/
+  phase8.rs` (5), `ferrum-native/tests/phase8.rs` (8), Axum + Actix
+  deferred-stream tests. Still blocked, unchanged: runtime-owned
+  async streaming (the pump/executor stays the caller's), wasm
+  dynamic-`import()` code splitting (needs a bundler pipeline),
+  state-preserving hot patching in `ferrum dev`.
 - **Phase 7 (second batch)**: drag-and-drop helpers
   (`ferrum_components::dnd`: `DragSession`/`Draggable`/`DropZone`/
   `reorder`), animation (`flip_transform` FLIP math + `Transition`

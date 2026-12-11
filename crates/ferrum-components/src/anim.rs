@@ -14,8 +14,17 @@
 //! it. There is no timer runtime in components yet, so the exit phase
 //! lasts one frame — pair `exit_class` with a CSS transition for the
 //! visual effect, and do not rely on a timed exit duration.
+//!
+//! Phase 8 adds [`TransitionTimed`]: the same presence state machine
+//! with a real exit duration, driven by an injected [`ExitScheduler`]
+//! (production: a `window.setTimeout` wrapper; tests: a manual queue).
+//! The subtree stays mounted with `exit_class` until the scheduler
+//! fires `exit_ms` later; re-entering before the deadline cancels the
+//! pending removal (generation-guarded callback), as does unmount
+//! (effect cleanup bumps the generation).
 
-use ferrum_core::{component, rsx, use_effect, use_state, VNode};
+use ferrum_core::{component, rsx, use_effect, use_ref, use_state, VNode};
+use std::rc::Rc;
 
 /// An axis-aligned rect (e.g. from `getBoundingClientRect`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,6 +107,94 @@ pub fn Transition(
             None
         },
         Some(&[show_now, exiting]),
+    );
+
+    if !mounted {
+        VNode::Empty
+    } else {
+        let class = if exiting {
+            exit_class.clone()
+        } else {
+            enter_class.clone()
+        };
+        rsx! { div { class: class, {children} } }
+    }
+}
+
+/// Timer injection for [`TransitionTimed`]: schedule `callback` to run
+/// once after `ms` milliseconds. Production adapter (web): wrap
+/// `window.setTimeout` and drop the timer id (lateness is harmless —
+/// the callback is generation-guarded). Tests pass a manual queue.
+pub type ExitScheduler = Rc<dyn Fn(u64, Rc<dyn Fn()>)>;
+
+/// Presence wrapper with a timed exit (Phase 8): like [`Transition`],
+/// but when `show` flips to `false` the subtree remains mounted with
+/// `exit_class` for `exit_ms` milliseconds (via `schedule`) before
+/// removal, so CSS exit transitions actually complete. Re-entering
+/// (`show` back to `true`) before the deadline cancels the pending
+/// removal. `exit_ms: 0` still goes through the scheduler (one timer
+/// tick), unlike [`Transition`]'s synchronous one-frame exit.
+#[component]
+pub fn TransitionTimed(
+    show: bool,
+    enter_class: String,
+    exit_class: String,
+    exit_ms: u64,
+    schedule: ExitScheduler,
+    children: Vec<VNode>,
+) -> VNode {
+    let (mounted, set_mounted) = use_state(|| *show);
+    let (exiting, set_exiting) = use_state(|| false);
+    let generation = use_ref(0u64);
+    let show_now = *show;
+    let mounted_now = mounted;
+    let exiting_now = exiting;
+    let exit_ms_now = *exit_ms;
+
+    let gen = generation.clone();
+    let gen_cleanup = generation.clone();
+    let schedule2 = schedule.clone();
+    let set_mounted1 = set_mounted.clone();
+    let set_exiting1 = set_exiting.clone();
+    use_effect(
+        move || {
+            if show_now {
+                // Re-enter (or mount shown): invalidate any pending
+                // exit removal and make sure we are present.
+                *gen.borrow_mut() += 1;
+                if exiting_now {
+                    set_exiting1.set(false);
+                }
+                if !mounted_now {
+                    set_mounted1.set(true);
+                }
+            } else if mounted_now && !exiting_now {
+                set_exiting1.set(true);
+                let gen_now = {
+                    let mut g = gen.borrow_mut();
+                    *g += 1;
+                    *g
+                };
+                let gen_cb = gen.clone();
+                let set_mounted_cb = set_mounted1.clone();
+                let set_exiting_cb = set_exiting1.clone();
+                schedule2(
+                    exit_ms_now,
+                    Rc::new(move || {
+                        if *gen_cb.borrow() == gen_now {
+                            set_exiting_cb.set(false);
+                            set_mounted_cb.set(false);
+                        }
+                    }),
+                );
+            }
+            // Unmount (or deps change) invalidates the pending timer.
+            let gen_cleanup = gen_cleanup.clone();
+            Some(Box::new(move || {
+                *gen_cleanup.borrow_mut() += 1;
+            }))
+        },
+        Some(&[show_now]),
     );
 
     if !mounted {

@@ -1,6 +1,27 @@
 # Running Ferrum Locally
 
-> Not committed (`.gitignore` → `/docs/`).
+## Disk space (small devcontainers)
+
+A long-lived checkout's `target/debug` (with incremental caches)
+quietly grows to 10+ GB — on a 32 GB codespace disk that is >90%
+used before you notice. Reclaim the debug artifacts (release/wasm
+artifacts are kept; the next build rebuilds what it needs):
+
+```bash
+scripts/clean.sh   # rm -rf target/debug, wasm debug, target/tmp; prints before/after
+# or, deliberately:
+cargo clean        # full wipe, including release
+```
+
+To keep build artifacts off the workspace disk entirely, point Cargo
+at a scratch area with room:
+
+```bash
+export CARGO_TARGET_DIR=/tmp/ferrum-target   # /tmp is usually a large separate volume
+cargo test --workspace
+```
+
+Check with `df -h .` and `du -sh target`.
 
 ## Prerequisites
 
@@ -74,3 +95,4 @@ mdbook serve website
 | port busy | `--port 8081` |
 | blank page | check `#app` in `index.html` |
 | `ferrum add` unknown | `ferrum list` |
+| disk <10% free / `No space left` | `scripts/clean.sh` (or `cargo clean`); consider `CARGO_TARGET_DIR=/tmp/...` (see top) |

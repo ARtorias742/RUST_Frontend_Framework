@@ -10,6 +10,9 @@
 //!   serialized hydration state (`<script id="ferrum-data">`).
 //! - [`ssr_stream`] — in-order streamed document (prologue, body chunks,
 //!   epilogue). Suspended suspense boundaries render fallback inline.
+//! - [`ssr_stream_deferred`] — multi-pass streaming (Phase 8): shell
+//!   fallbacks in `ferrum-seg-N` segments, `pump` resolves work between
+//!   passes, resolved segments patched in out of order.
 //! - [`server_fn_route`] — wrap a `#[server]` handler with the CSRF
 //!   header guard (same `x-ferrum-request` model as `ferrum-axum`).
 //! - [`static_assets`] — serve the built client directory.
@@ -78,6 +81,47 @@ pub fn ssr_stream(title: &str, app: &VNode, state: Option<&serde_json::Value>) -
     let mut parts: Vec<String> = Vec::with_capacity(chunks.len() + 2);
     parts.push(pre.to_string());
     parts.extend(chunks);
+    parts.push(post.to_string());
+    let stream = futures_util::stream::iter(
+        parts
+            .into_iter()
+            .map(|s| Ok::<actix_web::web::Bytes, std::convert::Infallible>(s.into())),
+    );
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .streaming(stream)
+}
+
+/// Stream the document deferred-style (Phase 8): render `render` in
+/// passes via `ferrum_ssr::DeferredStream` (shell, then `pump`-driven
+/// patch chunks for resolved suspense segments, up to `max_passes`).
+/// Mirrors `ferrum_axum::ssr_stream_deferred`; see it and
+/// `ferrum_ssr::DeferredStream` for the protocol and limits (same
+/// synchronous-rendering model, executor stays the caller's choice).
+pub fn ssr_stream_deferred<F, P>(
+    title: &str,
+    render: F,
+    pump: P,
+    max_passes: usize,
+    state: Option<&serde_json::Value>,
+) -> HttpResponse
+where
+    F: FnMut() -> VNode + 'static,
+    P: FnMut() -> bool,
+{
+    let mut stream = ferrum_ssr::DeferredStream::new(render);
+    let shell = stream.shell();
+    let patches = stream.finish_with(pump, max_passes);
+    let state_json = state.map(|v| v.to_string());
+    let template =
+        ferrum_ssr::render_document_with_state(title, "\u{0}BODY\u{0}", state_json.as_deref());
+    let (pre, post) = template
+        .split_once("\u{0}BODY\u{0}")
+        .expect("document template split");
+    let mut parts: Vec<String> = vec![pre.to_string(), shell];
+    if !patches.is_empty() {
+        parts.push(patches);
+    }
     parts.push(post.to_string());
     let stream = futures_util::stream::iter(
         parts
@@ -219,6 +263,66 @@ mod tests {
         assert!(text.contains("streamed"), "{text}");
         let _ = resp;
         let _sr: Option<ServiceResponse> = None;
+    }
+
+    #[actix_web::test]
+    async fn ssr_stream_deferred_patches_suspended_segment() {
+        use ferrum_core::component;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::OnceLock;
+
+        static READY: OnceLock<AtomicBool> = OnceLock::new();
+        let ready = READY.get_or_init(|| AtomicBool::new(false));
+        ready.store(false, Ordering::SeqCst);
+
+        #[component]
+        fn Deferred() -> ferrum_core::VNode {
+            if READY
+                .get()
+                .map(|r| r.load(Ordering::SeqCst))
+                .unwrap_or(false)
+            {
+                rsx! { p { "deferred-ready" } }
+            } else {
+                ferrum_core::hooks::suspend();
+                ferrum_core::VNode::Empty
+            }
+        }
+
+        let svc = actix_web::test::init_service(actix_web::App::new().route(
+            "/",
+            web::get().to(|| async {
+                ssr_stream_deferred(
+                    "T",
+                    || {
+                        rsx! {
+                            Suspense { fallback: rsx! { p { "waiting" } } } {
+                                Deferred {}
+                            }
+                        }
+                    },
+                    || {
+                        READY
+                            .get()
+                            .map(|r| r.store(true, Ordering::SeqCst))
+                            .unwrap_or(());
+                        true
+                    },
+                    4,
+                    None,
+                )
+            }),
+        ))
+        .await;
+        let req = actix_web::test::TestRequest::get().uri("/").to_request();
+        let res = actix_web::test::call_service(&svc, req).await;
+        let body = actix_web::test::read_body(res).await;
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(text.starts_with("<!DOCTYPE html>"), "{text}");
+        assert!(text.contains("ferrum-seg-0"), "{text}");
+        assert!(text.contains("deferred-ready"), "{text}");
+        assert!(text.contains("ferrum-resolved-0"), "{text}");
+        ready.store(false, Ordering::SeqCst);
     }
 
     #[actix_web::test]
