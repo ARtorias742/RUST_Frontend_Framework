@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Reproducible 1.0 release pipeline:
 #   1. tests, 2. wasm size budget, 3. SBOM, 4. version/API freeze check.
 # Usage: scripts/release.sh [version]

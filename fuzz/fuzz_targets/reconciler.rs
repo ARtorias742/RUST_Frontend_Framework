@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Fuzz keyed reconciliation: arbitrary key sequences must not panic and must
 //! produce a plan covering every new child.
 #![no_main]

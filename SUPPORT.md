@@ -28,6 +28,9 @@ Ferrum is a **0.1.0-alpha**. There is no production support promise yet.
 
 ## Commercial use
 
-Alpha is Apache-2.0 and free to use, but it is **not production-ready**.
-If you need guarantees, wait for 1.0 or contact the maintainers about
-sponsorship/support.
+Alpha is AGPL-3.0-or-later and free to use under that license, but it is
+**not production-ready**. Commercial use on terms the AGPL does not allow
+(e.g. closed-source products, hosted services without source disclosure)
+requires a separate license from the copyright holder — see
+[LICENSING.md](LICENSING.md). If you need guarantees, wait for 1.0 or contact
+the maintainers about sponsorship/support.

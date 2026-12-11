@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { test, expect } from "@playwright/test";
 
 // Visual regression: pixel snapshots of the component gallery in light and

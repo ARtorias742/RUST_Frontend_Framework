@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Shared component used by both the web and native examples (Phase 8 gate:
 //! one component model, two renderers).
 

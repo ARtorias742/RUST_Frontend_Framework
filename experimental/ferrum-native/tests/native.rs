@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 8 gate: native renderer + accessibility tree + events.
 
 use ferrum_core::{component, rsx, use_state};

@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Fuzz the SSR renderer with attacker-controlled text and attribute values.
 #![no_main]
 

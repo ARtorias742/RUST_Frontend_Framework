@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 8 example: the same component as the web example, rendered by the
 //! native backend. Prints the scene graph and the accessibility tree.
 //!

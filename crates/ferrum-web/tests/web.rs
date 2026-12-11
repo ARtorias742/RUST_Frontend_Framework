@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 2 gate: DOM renderer tests (run in a browser via wasm-bindgen-test).
 //!
 //! These require a browser driver (chromedriver/geckodriver) and

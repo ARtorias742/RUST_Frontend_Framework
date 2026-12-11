@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Build the DevTools example and run the Playwright suite against it.
 # Requires: trunk, node/npm, Playwright browsers.
 set -euo pipefail

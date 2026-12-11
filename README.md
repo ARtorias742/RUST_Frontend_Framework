@@ -197,4 +197,10 @@ SBOM, checksums). Publishing to crates.io is a separate workflow that needs
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Copyright (c) 2025-2026 Ferrum contributors. Ferrum is **dual-licensed**: free
+software under the GNU Affero General Public License, version 3 or (at your
+option) any later version (AGPL-3.0-or-later) — see [LICENSE](LICENSE). If you
+want to use Ferrum commercially on terms the AGPL does not allow (e.g. in a
+proprietary-closed product or a hosted service without AGPL source
+disclosure), you need a separate commercial license from the copyright
+holder. See [LICENSING.md](LICENSING.md) and [COPYRIGHT](COPYRIGHT).

@@ -1,0 +1,32 @@
+Ferrum — Copyright Notice
+=========================
+
+Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+
+Ferrum (the framework, its crates, examples, tooling, and documentation
+sources in this repository) is copyrighted work. Except where a file states
+otherwise, every source file in this repository carries this notice and an
+SPDX license identifier, e.g.:
+
+    Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+    SPDX-License-Identifier: AGPL-3.0-or-later
+
+These works are licensed to the public under the GNU Affero General Public
+License, version 3 or (at your option) any later version (AGPL-3.0-or-later).
+See the LICENSE file for the complete license text and LICENSING.md for the
+licensing terms, including the separate commercial license offered by the
+copyright holder. No rights are granted other than those expressly granted
+by those licenses. In particular, the names "Ferrum" and its logo are not
+licensed under the AGPL (see LICENSING.md, "Trademarks").
+
+Third-party components retain their own copyrights and licenses. Dependency
+licenses are enumerated by the SBOM tooling (`ferrum release --sbom-only`)
+and constrained by deny.toml; vendored or generated artifacts (node_modules/,
+target/, dist/, Cargo.lock/package-lock.json) are not Ferrum source code and
+are covered by their respective upstream licenses.
+
+Releases of Ferrum distributed before the license change recorded in
+CHANGELOG.md were licensed under the Apache License, Version 2.0. Those
+Apache terms continue to apply to the code exactly as distributed in those
+releases; the AGPL terms apply to this repository from the license-change
+commit onward. See LICENSING.md, "Earlier releases".

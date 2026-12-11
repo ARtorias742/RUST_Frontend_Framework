@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! `ferrum fmt` support: `cargo fmt` handles ordinary Rust, but
 //! `rustfmt` treats macro bodies as opaque token trees and leaves
 //! `rsx! { … }` blocks untouched (often with whatever indentation the

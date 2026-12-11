@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 3 gate: hooks test suite + no leaks across 10k updates.
 
 use ferrum_core::{

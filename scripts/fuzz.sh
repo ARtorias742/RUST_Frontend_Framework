@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Run one cargo-fuzz target for a fixed time.
 # Usage: scripts/fuzz.sh [target] [seconds]
 # Requires: nightly + cargo-fuzz.

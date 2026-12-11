@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! WASM client entry: prime the data cache from hydration state, then
 //! mount the shared App. Server-side rendering happens in `main.rs`.
 

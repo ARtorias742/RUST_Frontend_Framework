@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Cold-start benchmark: time from an empty host to a fully mounted 1,000-node
 //! tree (the "first render" budget).
 //!

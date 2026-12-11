@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 1 gate: `rsx!` + component IR + debug renderer, 20+ tests.
 
 use ferrum_core::{component, render_debug, rsx, AttrValue, FerrumEvent, VNode};

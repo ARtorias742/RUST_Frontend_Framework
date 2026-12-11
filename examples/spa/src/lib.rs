@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 4 gate (wasm): 4-page SPA with deep links, nested layout, redirect,
 //! and async data via ferrum-data.
 //!

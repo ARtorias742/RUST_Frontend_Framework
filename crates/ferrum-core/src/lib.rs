@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! # ferrum-core
 //!
 //! Core intermediate representation for the Ferrum frontend framework.
@@ -33,8 +36,8 @@ pub use hooks::{
 };
 pub use key::Key;
 pub use vnode::{
-    AttrValue, ComponentProps, ErrorBoundaryNode, ErrorFallback, ErrorHandler, ProviderNode,
-    SuspenseNode, VComponent, VElement, VNode,
+    AttrValue, ComponentProps, ErrorBoundaryNode, ErrorFallback, ErrorHandler, PortalNode,
+    ProviderNode, SuspenseNode, VComponent, VElement, VNode,
 };
 
 // Re-export the proc macros so users only need to depend on `ferrum-core`.

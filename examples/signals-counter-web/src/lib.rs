@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Signals counter (Phase 1 prototype): the same app as
 //! `examples/counter-web`, but with fine-grained reactivity and direct
 //! DOM effects — no `rsx!`, no hooks, no vdom reconciler.

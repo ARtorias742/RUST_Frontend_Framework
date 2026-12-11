@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Generic tree renderer: mount/update/unmount of [`VNode`] trees over a
 //! pluggable [`Renderer`] backend (the custom-renderer API, React
 //! Reconciler-style).
@@ -59,6 +62,14 @@ pub trait Renderer {
 
     fn add_listener(&self, node: &Self::Node, name: &str, handler: EventHandler) -> ListenerHandle;
     fn remove_listener(&self, node: &Self::Node, handle: ListenerHandle);
+
+    /// Resolve a portal target element by `id` (Phase 7). `from` is the
+    /// logical parent node, giving tree-scoped backends (headless) a
+    /// search root. The default (`None`) mounts portal children inline
+    /// at the logical position.
+    fn portal_target(&self, _from: &Self::Node, _target: &str) -> Option<Self::Node> {
+        None
+    }
 }
 
 /// Hydration counters (server HTML → live DOM attach + mismatch recovery).
@@ -98,6 +109,13 @@ enum MountedNode<N: Clone> {
     Suspense {
         frame: Rc<ferrum_core::hooks::SuspenseFrame>,
         state: SuspenseState<N>,
+    },
+    Portal {
+        target: String,
+        /// Node the children were actually mounted into: the resolved
+        /// portal target, or the logical parent when unresolved.
+        parent: Option<N>,
+        children: Vec<MountedNode<N>>,
     },
     Empty,
 }
@@ -505,6 +523,21 @@ impl<B: Renderer> TreeRenderer<B> {
             }
             VNode::ErrorBoundary(b) => self.mount_error_boundary(parent, b),
             VNode::Suspense(b) => self.mount_suspense(parent, b),
+            VNode::Portal(p) => {
+                let effective = self
+                    .backend
+                    .portal_target(parent, &p.target)
+                    .unwrap_or_else(|| parent.clone());
+                let mut mounted = Vec::with_capacity(p.children.len());
+                for child in &p.children {
+                    mounted.push(self.mount(child, &effective));
+                }
+                MountedNode::Portal {
+                    target: p.target.clone(),
+                    parent: Some(effective),
+                    children: mounted,
+                }
+            }
             VNode::Empty => MountedNode::Empty,
         }
     }
@@ -547,6 +580,31 @@ impl<B: Renderer> TreeRenderer<B> {
             }
             (MountedNode::Suspense { frame, state }, VNode::Suspense(ne)) => {
                 self.update_suspense(parent, frame, state, ne);
+            }
+            (MountedNode::Portal { target, parent: mounted_parent, children }, VNode::Portal(np)) => {
+                let effective = self
+                    .backend
+                    .portal_target(parent, &np.target)
+                    .unwrap_or_else(|| parent.clone());
+                let same_place = mounted_parent
+                    .as_ref()
+                    .map_or(false, |s| B::node_eq(s, &effective));
+                if same_place {
+                    self.update_children(&effective, children, &np.children);
+                } else {
+                    // Target moved/appeared/disappeared: remount the
+                    // subtree into the new parent (instances restart —
+                    // targets are expected to be stable app-shell nodes).
+                    let old_parent = mounted_parent.take().unwrap_or_else(|| parent.clone());
+                    for mut child in children.drain(..) {
+                        self.unmount_node(&mut child, &old_parent);
+                    }
+                    for child in &np.children {
+                        children.push(self.mount(child, &effective));
+                    }
+                }
+                *target = np.target.clone();
+                *mounted_parent = Some(effective);
             }
             _ => {
                 // Type/name changed: replace wholesale.
@@ -818,6 +876,30 @@ impl<B: Renderer> TreeRenderer<B> {
                     }
                 }
             }
+            VNode::Portal(p) => {
+                // SSR renders portal children inline at the logical
+                // position. Hydrate them positionally (component
+                // instances/hooks are preserved), then move their DOM
+                // nodes into the resolved target.
+                let mut mounted: Vec<MountedNode<B::Node>> = Vec::new();
+                for child in &p.children {
+                    mounted.push(self.hydrate_vnode(parent, cursor, child, stats));
+                }
+                let resolved = self.backend.portal_target(parent, &p.target);
+                let effective = resolved.clone().unwrap_or_else(|| parent.clone());
+                if resolved.is_some() {
+                    for m in &mounted {
+                        for node in m.flat() {
+                            self.backend.append_child(&effective, &node);
+                        }
+                    }
+                }
+                MountedNode::Portal {
+                    target: p.target.clone(),
+                    parent: Some(effective),
+                    children: mounted,
+                }
+            }
             VNode::Empty => MountedNode::Empty,
         }
     }
@@ -870,6 +952,12 @@ impl<B: Renderer> TreeRenderer<B> {
                     }
                 }
             },
+            MountedNode::Portal { parent: mounted_parent, children, .. } => {
+                let effective = mounted_parent.clone().unwrap_or_else(|| parent.clone());
+                for child in children.iter_mut() {
+                    self.unmount_node(child, &effective);
+                }
+            }
             MountedNode::Empty => {}
         }
     }
@@ -972,6 +1060,9 @@ fn flatten_nodes<N: Clone>(m: &MountedNode<N>, out: &mut Vec<N>) {
             // Detached (suspended) children contribute no DOM nodes.
             SuspenseState::Fallback { fallback, .. } => flatten_nodes(fallback, out),
         },
+        // Portal children live in the target element; they contribute no
+        // nodes at the logical position (and must not be reordered into it).
+        MountedNode::Portal { .. } => {}
         MountedNode::Empty => {}
     }
 }

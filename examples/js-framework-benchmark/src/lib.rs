@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! js-framework-benchmark (krausest) **keyed** implementation for Ferrum.
 //!
 //! Implements the standard benchmark surface: `#run`, `#add`, `#update`,

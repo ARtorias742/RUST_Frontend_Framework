@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 0.5 spike #1: keyed reconciler + unmount cleanup on a toy IR.
 //!
 //! Run: `cargo run -p ferrum-spikes --bin spike_reconciler`

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Alpha budget: core runtime < 200 KB gzipped (1.0 target: 150 KB).
 # Usage: scripts/check-size.sh [path-to.wasm] [kb-budget]
 set -euo pipefail

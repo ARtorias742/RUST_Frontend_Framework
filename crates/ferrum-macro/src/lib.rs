@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Proc macros for the Ferrum frontend framework.
 //!
 //! - [`component`] — attribute macro turning `fn Name(args) -> VNode` into a
@@ -566,7 +569,33 @@ fn parse_component_with_group(
     // Reserved boundary names (Phase 3): `ErrorBoundary { fallback: ..,
     // on_error: .. } { children }` and `Suspense { fallback: .. } { children }`
     // emit boundary nodes directly instead of component props.
-    if name == "ErrorBoundary" || name == "Suspense" {
+    if name == "ErrorBoundary" || name == "Suspense" || name == "Portal" {
+        if name == "Portal" {
+            // `Portal { to: "modal-root" } { children }` (Phase 7)
+            let mut to: Option<TS2> = None;
+            for (pname, value) in &body.attrs {
+                if pname == "to" {
+                    to = Some(value.clone());
+                } else {
+                    return Err(syn::Error::new(
+                        proc_macro2::Span::call_site(),
+                        format!("`Portal` accepts only a `to:` prop, got `{pname}`"),
+                    ));
+                }
+            }
+            let to = to.ok_or_else(|| {
+                syn::Error::new(
+                    proc_macro2::Span::call_site(),
+                    "`Portal` requires a `to:` prop naming the target element id",
+                )
+            })?;
+            return Ok(quote! {{
+                ::ferrum_core::VNode::portal(
+                    ::std::string::ToString::to_string(&(#to)),
+                    vec![#(#children),*],
+                )
+            }});
+        }
         let mut fallback: Option<TS2> = None;
         let mut on_error: Option<TS2> = None;
         for (pname, value) in &body.attrs {

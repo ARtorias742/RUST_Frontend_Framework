@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! A real (small) app: a persistent task board.
 //!
 //! This is the demo the alpha points at. It uses the public API only:

@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 0.5 spike #2: hydration (server HTML string -> client attach) with
 //! mismatch detection + recovery, on a toy DOM (native, no browser needed).
 //!
@@ -65,6 +68,11 @@ fn render_html(v: &VNode, out: &mut String) {
         }
         VNode::Suspense(b) => {
             for c in &b.children {
+                render_html(c, out);
+            }
+        }
+        VNode::Portal(p) => {
+            for c in &p.children {
                 render_html(c, out);
             }
         }
@@ -201,6 +209,11 @@ fn to_toy(v: &VNode) -> TNode {
             tag: "#fragment".into(),
             attrs: vec![],
             children: b.children.iter().map(to_toy).collect(),
+        },
+        VNode::Portal(p) => TNode::Element {
+            tag: "#fragment".into(),
+            attrs: vec![],
+            children: p.children.iter().map(to_toy).collect(),
         },
         VNode::Empty => TNode::Text(String::new()),
     }

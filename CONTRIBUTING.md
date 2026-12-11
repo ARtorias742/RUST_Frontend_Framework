@@ -13,6 +13,16 @@ most valuable right now.
 - No `unsafe` in the facade or core; justify any `unsafe` in a comment.
 - Update tests and docs in the same PR.
 
+## Licensing of contributions
+
+Ferrum is dual-licensed: AGPL-3.0-or-later (open source) and a separate
+commercial license from the copyright holder. See `LICENSING.md`. By
+submitting a contribution you agree that it is licensed under
+AGPL-3.0-or-later and that the copyright holder may sublicense it under
+commercial terms as well; you must have the right to grant this (including
+employer permission where applicable). If you cannot agree, say so before
+contributing.
+
 ## Development
 
 ```bash

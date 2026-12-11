@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 9 gate: DevTools inspector, state timeline, network panel, and a
 //! real bug diagnosed with DevTools alone (no DOM assertions in that test).
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! # ferrum-web
 //!
 //! Web renderer: a [`Renderer`] backend over `web-sys` + the shared
@@ -160,6 +163,11 @@ impl Renderer for WebBackend {
 
     fn replace_child(&self, parent: &Node, old: &Node, new: &Node) {
         parent.replace_child(new, old).ok();
+    }
+
+    fn portal_target(&self, _from: &Node, target: &str) -> Option<Node> {
+        // Phase 7 portals: resolve by element id anywhere in the document.
+        document().get_element_by_id(target).map(Into::into)
     }
 
     fn add_listener(

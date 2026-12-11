@@ -65,4 +65,5 @@ npm run typecheck
 npx vsce publish -p <VSCE_PAT>
 ```
 
-The extension is Apache-2.0. Alpha APIs may change.
+The extension is AGPL-3.0-or-later (see the repository's LICENSING.md for
+the separate commercial license). Alpha APIs may change.

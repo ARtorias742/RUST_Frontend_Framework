@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! `ferrum_dev`: the development server library behind `ferrum dev`.
 //!
 //! - Static file serving (with the HMR client script injected into index.html).

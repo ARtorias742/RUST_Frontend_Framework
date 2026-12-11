@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! # ferrum-ssr
 //!
 //! Server-side rendering: turn a [`VNode`] tree into HTML without a DOM.
@@ -224,6 +227,17 @@ fn write_node<W: std::fmt::Write>(vnode: &VNode, out: &mut W) {
                 write_node(child, out);
             }
             ferrum_core::hooks::pop_provider();
+        }
+        VNode::Portal(p) => {
+            // SSR portal (alpha): children are rendered inline at the
+            // logical position. Client hydration hydrates them in place
+            // and then moves the DOM nodes into the resolved target
+            // element (see TreeRenderer::hydrate_vnode). Without
+            // hydration (e.g. static HTML) the content simply appears
+            // inline — no lost content, position differs from CSR.
+            for child in &p.children {
+                write_node(child, out);
+            }
         }
         VNode::Empty => {}
     }

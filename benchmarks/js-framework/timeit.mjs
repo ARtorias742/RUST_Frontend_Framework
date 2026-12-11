@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Timing harness for the Ferrum and vanilla js-framework-benchmark apps.
 // Speak CDP over WebSocket to a headless Chrome launched separately:
 //

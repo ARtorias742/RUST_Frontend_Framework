@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 2 web example: todo list with keyed items, add/remove/toggle.
 //!
 //! Demonstrates the keyed-children reconciler (items keep identity across

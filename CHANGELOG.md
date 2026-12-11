@@ -101,6 +101,15 @@ First public alpha. The architecture is in place; the API is not stable.
 
 ### Changed
 
+- **License changed (breaking legal change, no code change)**: Ferrum is
+  now dual-licensed — AGPL-3.0-or-later for open-source use, plus a separate
+  commercial license from the copyright holder for use on non-AGPL terms
+  (see `LICENSING.md`); previously Apache-2.0. Added `COPYRIGHT` notice and
+  `SPDX-License-Identifier: AGPL-3.0-or-later` headers to all project source
+  files. Releases distributed before this change remain under Apache-2.0 for
+  the code exactly as distributed; AGPL applies from this change onward.
+  Contribution terms updated in `CONTRIBUTING.md` (contributions are accepted
+  under AGPL-3.0-or-later with a sublicense grant for commercial terms).
 - **Crate consolidation**: 22 → 12 crates (removed `ferrum-ui`, `ferrum-ui-core`,
   `ferrum-conformance`; merged `ferrum-ui-core` into `ferrum-components`;
   folded `ferrum-registry` into `ferrum-cli`; moved `ferrum-native`,

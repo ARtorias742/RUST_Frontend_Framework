@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use crate::event::EventHandler;
 use crate::key::Key;
 
@@ -24,6 +27,11 @@ pub enum VNode {
     /// the subtree is replaced by `fallback` until it renders without
     /// suspending.
     Suspense(SuspenseNode),
+    /// Portal (Phase 7): render `children` into the element whose `id` is
+    /// `target`, elsewhere in the document, instead of at this position
+    /// (modals, toasts, menus). Renderers without portal support mount the
+    /// children inline at the logical position.
+    Portal(PortalNode),
     /// Renders nothing.
     Empty,
 }
@@ -42,6 +50,14 @@ pub struct ErrorBoundaryNode {
     /// DevTools/crash reporting). Called by renderers when the fallback
     /// is shown.
     pub on_error: Option<ErrorHandler>,
+    pub children: Vec<VNode>,
+}
+
+/// A portal node (see [`VNode::Portal`]).
+#[derive(Clone)]
+pub struct PortalNode {
+    /// `id` attribute of the target element.
+    pub target: String,
     pub children: Vec<VNode>,
 }
 
@@ -160,6 +176,7 @@ impl std::fmt::Debug for VNode {
             VNode::Provider(p) => write!(f, "Provider({:?})", p.children),
             VNode::ErrorBoundary(b) => write!(f, "ErrorBoundary({:?})", b.children),
             VNode::Suspense(b) => write!(f, "Suspense({:?})", b.children),
+            VNode::Portal(p) => write!(f, "Portal(to={:?}, {:?})", p.target, p.children),
             VNode::Empty => write!(f, "Empty"),
         }
     }
@@ -253,6 +270,14 @@ impl VNode {
     pub fn suspense(fallback: VNode, children: Vec<VNode>) -> VNode {
         VNode::Suspense(SuspenseNode {
             fallback: Box::new(fallback),
+            children,
+        })
+    }
+
+    /// Wrap `children` in a portal targeting the element with `id == target`.
+    pub fn portal(target: impl Into<String>, children: Vec<VNode>) -> VNode {
+        VNode::Portal(PortalNode {
+            target: target.into(),
             children,
         })
     }

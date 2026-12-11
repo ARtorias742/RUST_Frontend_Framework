@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Community app #3: a two-route blog with deep links (`/post/:id`).
 //!
 //! Shows the router + component library together: the list and the detail

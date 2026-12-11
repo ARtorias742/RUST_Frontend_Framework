@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Soak benchmark: 10,000 state updates with a counting allocator.
 //!
 //! Run with `cargo bench -p ferrum-bench --bench soak`.

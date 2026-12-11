@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 1 example: `rsx!` + component IR + debug renderer (no DOM).
 //!
 //! Run with: `cargo run -p example-counter`

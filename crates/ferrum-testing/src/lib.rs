@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! # ferrum-testing
 //!
 //! A headless DOM ([`HeadlessBackend`]) + [`TestRenderer`] so Ferrum apps
@@ -230,6 +233,33 @@ impl Renderer for HeadlessBackend {
             e.listeners.borrow_mut().retain(|(i, _, _)| *i != id);
         }
     }
+
+    fn portal_target(&self, from: &HNode, target: &str) -> Option<HNode> {
+        // Search from the root of `from`'s tree for an element id.
+        let mut root = from.clone();
+        while let Some(p) = parent_of(&root) {
+            root = HNode::Element(p);
+        }
+        find_by_id(&root, target)
+    }
+}
+
+fn find_by_id(node: &HNode, id: &str) -> Option<HNode> {
+    if let HNode::Element(e) = node {
+        let is_match = e.attrs.borrow().iter().any(|(n, v)| {
+            n == "id" && matches!(v, AttrValue::Str(s) if s == id)
+        });
+        if is_match {
+            return Some(node.clone());
+        }
+        let children: Vec<HNode> = e.children.borrow().clone();
+        for child in &children {
+            if let Some(found) = find_by_id(child, id) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn detach(child: &HNode) {

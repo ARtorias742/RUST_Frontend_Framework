@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use crate::vnode::{AttrValue, VNode};
 
 /// Render a [`VNode`] tree to an indented debug string (Phase 1 gate).
@@ -89,6 +92,15 @@ fn render_node(v: &VNode, indent: usize, out: &mut String) {
             }
             out.push_str(&pad);
             out.push_str("</Suspense>\n");
+        }
+        VNode::Portal(p) => {
+            out.push_str(&pad);
+            out.push_str(&format!("<Portal to={:?}>\n", p.target));
+            for c in &p.children {
+                render_node(c, indent + 1, out);
+            }
+            out.push_str(&pad);
+            out.push_str("</Portal>\n");
         }
         VNode::Empty => {}
     }

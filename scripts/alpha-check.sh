@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # The public-alpha gate. Everything here must pass before tagging a release.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

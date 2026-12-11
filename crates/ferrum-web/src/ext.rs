@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Platform helpers (Phase 6): `localStorage`, node refs, file upload
 //! access. WebSocket/SSE live in the `websocket`/`event-source`
 //! feature modules in `lib.rs` (`client` submodule area).

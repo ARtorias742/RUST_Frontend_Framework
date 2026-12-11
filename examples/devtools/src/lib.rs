@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 9 example: DevTools overlay over a small interactive app.
 //!
 //! The overlay is a snapshot view of the component inspector, state timeline

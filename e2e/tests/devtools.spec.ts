@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { test, expect } from "@playwright/test";
 
 // Phase 9 gate (browser half): the DevTools overlay is usable to diagnose a

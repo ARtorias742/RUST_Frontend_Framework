@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 10 gate: the registry accepts the shipped catalog and enforces the
 //! semver/deprecation policy.
 

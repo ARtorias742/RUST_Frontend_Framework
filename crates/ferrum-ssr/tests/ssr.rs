@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Phase 7 gate: SSR rendering (components/hooks/context/escaping/void/stream).
 
 use ferrum_core::{component, rsx, use_context, use_state, Context, VNode};

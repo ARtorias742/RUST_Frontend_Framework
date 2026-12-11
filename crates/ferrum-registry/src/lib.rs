@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Ferrum contributors. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! # ferrum-registry
 //!
 //! The component registry and the semver/deprecation rules that go with it.
