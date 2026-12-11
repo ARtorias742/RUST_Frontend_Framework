@@ -246,9 +246,11 @@ impl Renderer for HeadlessBackend {
 
 fn find_by_id(node: &HNode, id: &str) -> Option<HNode> {
     if let HNode::Element(e) = node {
-        let is_match = e.attrs.borrow().iter().any(|(n, v)| {
-            n == "id" && matches!(v, AttrValue::Str(s) if s == id)
-        });
+        let is_match = e
+            .attrs
+            .borrow()
+            .iter()
+            .any(|(n, v)| n == "id" && matches!(v, AttrValue::Str(s) if s == id));
         if is_match {
             return Some(node.clone());
         }

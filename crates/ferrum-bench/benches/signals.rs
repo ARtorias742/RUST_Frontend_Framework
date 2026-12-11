@@ -21,7 +21,7 @@ fn main() {
         let r = runs.clone();
         let _h = create_effect(move || {
             r.set(r.get() + 1);
-            let _ = *count.get();
+            let _ = count.get();
             None
         });
         let start = Instant::now();
@@ -50,7 +50,7 @@ fn main() {
             let r = runs.clone();
             handles.push(create_effect(move || {
                 r.set(r.get() + 1);
-                let _ = *read.get();
+                let _ = read.get();
                 None
             }));
         }
@@ -68,12 +68,12 @@ fn main() {
     // 3) Memo chain: derived value read after each set (forces recompute).
     {
         let (count, set_count) = create_signal(0i64);
-        let doubled = create_memo(move || *count.get() * 2);
+        let doubled = create_memo(move || count.get() * 2);
         let start = Instant::now();
         let mut acc = 0i64;
         for i in 1..=10_000i64 {
             set_count.set(i);
-            acc += *doubled.get();
+            acc += doubled.get();
         }
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         println!(
@@ -96,7 +96,7 @@ fn main() {
             rc.set(rc.get() + 1);
             let mut s = String::new();
             for r in &reads {
-                s.push_str(r.get());
+                s.push_str(&r.get());
             }
             std::hint::black_box(s.len());
             None

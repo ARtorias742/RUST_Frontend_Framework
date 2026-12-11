@@ -137,3 +137,37 @@ fn ssr_suspense_renders_content_when_not_suspended() {
     });
     assert_eq!(html, "<p>ready</p>");
 }
+
+#[test]
+fn ssr_portal_renders_children_inline() {
+    // Phase 7 alpha semantics: SSR has no target element to move nodes
+    // into, so portal children render at the logical position. Client
+    // hydration moves them into the target (phase7 testing suite).
+    let html = render_to_string(&rsx! {
+        div {
+            div { id: "modal-root" }
+            Portal { to: "modal-root" } {
+                span { "in portal" }
+            }
+        }
+    });
+    assert_eq!(
+        html,
+        "<div><div id=\"modal-root\"></div><span>in portal</span></div>"
+    );
+}
+
+#[test]
+fn ssr_i18n_provider_translates() {
+    use ferrum_core::i18n::{i18n_provider, use_i18n, Catalog, Translator};
+    #[component]
+    fn Label() -> VNode {
+        let tr = use_i18n();
+        rsx! { p { "{tr.t(\"hello\", &[(\"name\", \"Ada\")])}" } }
+    }
+    let mut c = Catalog::new("en");
+    c.add("fr", "hello", "Bonjour, {name} !");
+    let tr = Translator::new(c, "fr-CA");
+    let html = render_to_string(&i18n_provider(tr, vec![rsx! { Label {} }]));
+    assert_eq!(html, "<p>Bonjour, Ada !</p>");
+}

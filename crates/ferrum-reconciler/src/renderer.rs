@@ -581,14 +581,21 @@ impl<B: Renderer> TreeRenderer<B> {
             (MountedNode::Suspense { frame, state }, VNode::Suspense(ne)) => {
                 self.update_suspense(parent, frame, state, ne);
             }
-            (MountedNode::Portal { target, parent: mounted_parent, children }, VNode::Portal(np)) => {
+            (
+                MountedNode::Portal {
+                    target,
+                    parent: mounted_parent,
+                    children,
+                },
+                VNode::Portal(np),
+            ) => {
                 let effective = self
                     .backend
                     .portal_target(parent, &np.target)
                     .unwrap_or_else(|| parent.clone());
                 let same_place = mounted_parent
                     .as_ref()
-                    .map_or(false, |s| B::node_eq(s, &effective));
+                    .is_some_and(|s| B::node_eq(s, &effective));
                 if same_place {
                     self.update_children(&effective, children, &np.children);
                 } else {
@@ -952,7 +959,11 @@ impl<B: Renderer> TreeRenderer<B> {
                     }
                 }
             },
-            MountedNode::Portal { parent: mounted_parent, children, .. } => {
+            MountedNode::Portal {
+                parent: mounted_parent,
+                children,
+                ..
+            } => {
                 let effective = mounted_parent.clone().unwrap_or_else(|| parent.clone());
                 for child in children.iter_mut() {
                     self.unmount_node(child, &effective);

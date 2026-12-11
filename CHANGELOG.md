@@ -23,6 +23,18 @@ First public alpha. The architecture is in place; the API is not stable.
 - `ferrum-devtools`: inspector, state timeline, network panel, overlay.
 - `ferrum-security`: HTML sanitizer, CSP builder, no-eval lint.
 - `ferrum`: 0.1 facade + `prelude`.
+- **Ecosystem closure (Phase 7)**: DOM portals (`VNode::Portal`,
+  `Portal { to: "id" } { children }` in `rsx!`; web + headless backends
+  resolve the target by id, inline fallback when missing, SSR renders
+  inline and hydration moves nodes into the target preserving instances);
+  i18n runtime in `ferrum-core` (`Catalog`/`Translator`/`use_i18n`/
+  `i18n_provider`, locale fallback chain, interpolation, simplified
+  plurals; CSR/headless/SSR); signals hardening (sound clone-on-read
+  `get()` with zero-clone `with()`, real deferring/deduping `batch()`,
+  glitch-free diamond propagation — memos invalidated-then-queued,
+  effects run once with consistent values); `rsx!` compile-fail doctests.
+  Tests: `ferrum-testing/tests/phase7.rs` (8), SSR portal/i18n (2),
+  signals (16 lib tests incl. zero-glitch diamond).
 - **DX + ecosystem (Phase 5/6)**: `ferrum new` templates now use git
   deps (work before crates.io publish; spa template compiles verified);
   `ferrum fmt` (cargo fmt + rsx! re-indenter, `crates/ferrum-cli/src/format.rs`);

@@ -69,12 +69,12 @@ unmount unregisters). Names must be unique in the document at a time.
 | Need | Status |
 |---|---|
 | Forms + validation | Components exist (`FormField`, inputs with `on_*` handlers); validation logic is yours (state + `FormField` error text) |
-| i18n | No runtime; pattern: `Context<String>` dictionary + `t()` lookup in components |
+| i18n | Shipped runtime (Phase 7): `ferrum_core::i18n` — `Catalog`/`Translator`, locale fallback chain (`fr-ca → fr → default`), `{placeholder}` interpolation, simplified `zero/one/other` plurals; provide via `i18n_provider`, read via `use_i18n()`. Works CSR/headless/SSR. No CLDR plural rules or date/number formatting (alpha) |
 | A11y helpers | `FocusScope`, `RovingTabIndex`, ARIA roles in widgets; Tabs keyboard (arrows/Home/End) implemented; Modal Escape-to-close; axe audit on showcase: **0 violations** (2025-11-25, axe-core via CDP) |
 | Animations/transitions | CSS transitions via `css!` classes on mount/update; no FLIP/layout animation runtime |
 | Drag and drop | Native HTML5 DnD events pass through generic `on*` listeners (`ondragstart`, `ondragover`, …); no helper |
 | Virtualized lists | `VirtualList` (windowed rendering with spacers; caller owns scroll state) |
-| Portals/modals | `Modal` component; `PortalHost` headless bookkeeping exists, DOM portals not implemented |
+| Portals/modals | Shipped (Phase 7): `Portal { to: "modal-root" } { ... }` renders children into the element with that `id` (web + headless); missing target falls back inline. SSR renders inline; hydration moves DOM into the target. `Modal` component unchanged |
 | File upload | `target_files()` helper (above) |
 | WebSocket/SSE | Helpers above |
 

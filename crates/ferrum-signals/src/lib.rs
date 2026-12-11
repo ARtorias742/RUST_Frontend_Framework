@@ -20,17 +20,21 @@
 //! set_count.set(5); // prints "Count changed: 5"
 //! ```
 //!
-//! ## Prototype status & known limitations
+//! ## Status & limitations
 //!
-//! - [`Signal::get`] returns `&T` borrowed from the signal's `RefCell` via a
-//!   raw pointer (the borrow checker cannot express "tracked read"). Do not
-//!   hold the reference across a `set()` on the same signal. This is the
-//!   main unsoundness risk to resolve before leaving prototype status
-//!   (options: clone-on-read like Leptos's `get()`, or `with(|v| ..)`).
-//! - [`batch`] is currently a pass-through (no deferral).
-//! - Glitch-free diamond propagation is approximated: memos recompute
-//!   eagerly on invalidation, effects run synchronously on `set`.
+//! - [`Signal::get`] clones (`T: Clone`): the returned value is owned, so
+//!   holding it across a `set()` is sound. Use [`Signal::with`] for a
+//!   zero-clone borrow-scoped read. (Phase 7 hardening: the prototype's
+//!   raw-pointer `&T` return is gone.)
+//! - [`batch`] defers effect runs until the outermost batch ends and
+//!   deduplicates effects dirtied multiple times.
+//! - Glitch-free diamonds: invalidation marks memos dirty and queues
+//!   effects (deduplicated); memos recompute lazily on read, so an effect
+//!   never observes a stale memo alongside a fresh signal. Known limit:
+//!   an effect that sets a signal it itself read during the same run is
+//!   not re-queued (matching the pre-Phase-7 `running` guard).
 //! - Single-threaded only (`Rc`/`thread_local!`), matching the rest of Ferrum.
+//! - Still no view layer / SSR story (see `docs/SIGNALS_BENCHMARK.md`).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -46,6 +50,74 @@ thread_local! {
     static CURRENT_OBSERVER: RefCell<Option<Rc<dyn ObserverInner>>> = const { RefCell::new(None) };
     static NODE_ID: Cell<u64> = const { Cell::new(1) };
     static GLOBAL_VERSION: Cell<u64> = const { Cell::new(1) };
+    /// Phase 7: batching + effect scheduling queue.
+    static BATCH_DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// >0 while invalidation is propagating through memos: no flush yet,
+    /// so an effect never runs before every memo it reads is dirty.
+    static PROP_DEPTH: Cell<usize> = const { Cell::new(0) };
+    static PENDING: RefCell<Vec<Rc<dyn ObserverInner>>> = const { RefCell::new(Vec::new()) };
+    static FLUSHING: Cell<bool> = const { Cell::new(false) };
+    /// Observer currently executing (0 = none); self-scheduling is dropped.
+    static EXECUTING: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Queue an observer for execution (deduplicated). Runs the queue unless
+/// inside a `batch` or an outer flush. Memo observers merely mark their
+/// memo dirty and propagate; effect observers run their compute.
+fn schedule(observer: Rc<dyn ObserverInner>) {
+    if observer.id() == EXECUTING.with(|e| e.get()) {
+        return; // self-trigger during own run: not re-queued (documented)
+    }
+    PENDING.with(|p| {
+        let mut q = p.borrow_mut();
+        if !q.iter().any(|o| o.id() == observer.id()) {
+            q.push(observer);
+        }
+    });
+    maybe_flush();
+}
+
+fn maybe_flush() {
+    if BATCH_DEPTH.with(|d| d.get()) == 0 && PROP_DEPTH.with(|d| d.get()) == 0 {
+        flush_pending();
+    }
+}
+
+fn propagate(f: impl FnOnce()) {
+    PROP_DEPTH.with(|d| d.set(d.get() + 1));
+    f();
+    let depth = PROP_DEPTH.with(|d| {
+        d.set(d.get() - 1);
+        d.get()
+    });
+    if depth == 0 {
+        maybe_flush();
+    }
+}
+
+fn flush_pending() {
+    if FLUSHING.with(|f| f.get()) {
+        return;
+    }
+    FLUSHING.with(|f| f.set(true));
+    loop {
+        let next = PENDING.with(|p| {
+            let mut q = p.borrow_mut();
+            if q.is_empty() {
+                None
+            } else {
+                // Memos first: every pending invalidation lands before
+                // any effect reads (subscription order must not matter).
+                let pos = q.iter().position(|o| o.is_memo()).unwrap_or(0);
+                Some(q.remove(pos))
+            }
+        });
+        match next {
+            Some(obs) => obs.run(),
+            None => break,
+        }
+    }
+    FLUSHING.with(|f| f.set(false));
 }
 
 fn next_node_id() -> u64 {
@@ -84,6 +156,11 @@ pub trait ObserverInner: Any {
     fn as_any(&self) -> &dyn Any;
     /// Run the observer, unless it has been disposed.
     fn run(&self);
+    /// Memo observers only mark dirty + propagate; they must be
+    /// processed before effects in the pending queue (glitch freedom).
+    fn is_memo(&self) -> bool {
+        false
+    }
     /// Permanently stop this observer (subsequent `run` calls are no-ops).
     fn dispose(&self);
 }
@@ -105,6 +182,7 @@ struct ObserverImpl {
     deps: RefCell<HashSet<u64>>,
     run_fn: RefCell<Box<dyn Fn()>>,
     disposed: Cell<bool>,
+    memo: bool,
 }
 
 impl ObserverInner for ObserverImpl {
@@ -117,6 +195,9 @@ impl ObserverInner for ObserverImpl {
     fn clear_deps(&self) {
         self.deps.borrow_mut().clear();
     }
+    fn is_memo(&self) -> bool {
+        self.memo
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -124,7 +205,9 @@ impl ObserverInner for ObserverImpl {
         if self.disposed.get() {
             return;
         }
+        let prev = EXECUTING.with(|e| e.replace(self.id));
         (self.run_fn.borrow())();
+        EXECUTING.with(|e| e.set(prev));
     }
     fn dispose(&self) {
         self.disposed.set(true);
@@ -132,7 +215,7 @@ impl ObserverInner for ObserverImpl {
     }
 }
 
-fn create_observer<F>(run_fn: F) -> Rc<dyn ObserverInner>
+fn create_observer<F>(run_fn: F, memo: bool) -> Rc<dyn ObserverInner>
 where
     F: Fn() + 'static,
 {
@@ -141,6 +224,7 @@ where
         deps: RefCell::new(HashSet::new()),
         run_fn: RefCell::new(Box::new(run_fn)),
         disposed: Cell::new(false),
+        memo,
     })
 }
 
@@ -166,13 +250,7 @@ impl<T: 'static> Signal<T> {
         }
     }
 
-    /// Get the current value, tracking this signal as a dependency of the
-    /// current observer (if any).
-    ///
-    /// # Prototype caveat
-    /// The returned reference is obtained via a raw pointer; holding it
-    /// across a `set()` on this signal is unsound. Prefer [`Self::with`].
-    pub fn get(&self) -> &T {
+    fn track(&self) {
         if let Some(obs) = current_observer() {
             let obs_id = obs.id();
             let already = self
@@ -185,18 +263,34 @@ impl<T: 'static> Signal<T> {
             }
             obs.track(self.id);
         }
-        // SAFETY (prototype): see doc caveat above.
-        unsafe { &*self.value.as_ptr() }
     }
 
-    /// Get without tracking.
-    pub fn get_untracked(&self) -> &T {
-        unsafe { &*self.value.as_ptr() }
+    /// Get the current value, tracking this signal as a dependency of the
+    /// current observer (if any). Returns an owned clone (`T: Clone`),
+    /// so the result stays valid across later `set()` calls. Prefer
+    /// [`Self::with`] when you don't need to clone.
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.track();
+        self.value.borrow().clone()
     }
 
-    /// Read the value inside a closure (preferred over [`Self::get`]).
+    /// Get without tracking (owned clone, `T: Clone`).
+    pub fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
+        self.value.borrow().clone()
+    }
+
+    /// Read the value inside a closure without cloning (but the borrow is
+    /// held for the closure's duration: calling `set()` on this signal
+    /// from inside panics via `RefCell`, it cannot corrupt state).
     pub fn with<U>(&self, f: impl FnOnce(&T) -> U) -> U {
-        f(self.get())
+        self.track();
+        f(&self.value.borrow())
     }
 
     /// Set the value, notifying subscribers if changed (`T: PartialEq`).
@@ -251,16 +345,20 @@ impl<T: 'static> ReactiveNode for Signal<T> {
             .retain(|w| w.upgrade().map(|o| o.id() != obs_id).unwrap_or(false));
     }
     fn notify(&self) {
-        // Collect first: running an observer may re-enter this signal.
+        // Queue subscribers (deduplicated) rather than running them in
+        // subscription order: memos mark dirty, effects run once after
+        // all invalidation has propagated (glitch-free diamonds).
         let observers: Vec<Rc<dyn ObserverInner>> = self
             .subscribers
             .borrow()
             .iter()
             .filter_map(|w| w.upgrade())
             .collect();
-        for obs in observers {
-            obs.run();
-        }
+        propagate(|| {
+            for obs in observers {
+                schedule(obs);
+            }
+        });
         self.subscribers
             .borrow_mut()
             .retain(|w| w.upgrade().is_some());
@@ -280,14 +378,20 @@ pub struct ReadSignal<T> {
 }
 
 impl<T: 'static> ReadSignal<T> {
-    pub fn get(&self) -> &T {
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
         self.inner.get()
     }
-    pub fn get_untracked(&self) -> &T {
+    pub fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
         self.inner.get_untracked()
     }
     pub fn with<U>(&self, f: impl FnOnce(&T) -> U) -> U {
-        f(self.get())
+        self.inner.with(f)
     }
 }
 
@@ -362,16 +466,30 @@ impl<T> MemoImpl<T> {
         *self.value.borrow_mut() = Some(value);
         self.version.set(bump_global_version());
         self.dirty.set(false);
-        // Notify downstream observers (effects/memos reading this memo).
+        // No downstream notification here: invalidation already queued
+        // every transitive effect when the memo was marked dirty, and
+        // this (pull) recompute is what those effects read. Notifying
+        // here would re-queue the currently running effect.
+    }
+
+    /// Mark dirty once and propagate invalidation downstream (queueing
+    /// dependent memos/effects). Recompute stays lazy (on read).
+    fn invalidate(&self) {
+        if self.dirty.get() {
+            return; // already invalidated: downstream already queued
+        }
+        self.dirty.set(true);
         let subs: Vec<Rc<dyn ObserverInner>> = self
             .subscribers
             .borrow()
             .iter()
             .filter_map(|w| w.upgrade())
             .collect();
-        for obs in subs {
-            obs.run();
-        }
+        propagate(|| {
+            for obs in subs {
+                schedule(obs);
+            }
+        });
         self.subscribers
             .borrow_mut()
             .retain(|w| w.upgrade().is_some());
@@ -417,10 +535,7 @@ impl<T: 'static> ReactiveNode for MemoImpl<T> {
             .retain(|w| w.upgrade().map(|o| o.id() != id).unwrap_or(false));
     }
     fn notify(&self) {
-        if !self.dirty.get() {
-            self.dirty.set(true);
-            self.observer.run();
-        }
+        self.invalidate();
     }
     fn as_any(&self) -> &dyn Any {
         self
@@ -440,7 +555,7 @@ pub struct ReadMemo<T> {
 }
 
 impl<T: 'static> ReadMemo<T> {
-    pub fn get(&self) -> &T {
+    fn prepare(&self) {
         if self.inner.dirty.get() {
             self.inner.recompute();
         }
@@ -448,21 +563,42 @@ impl<T: 'static> ReadMemo<T> {
             self.inner.subscribe(obs.clone());
             obs.track(self.inner.id);
         }
-        // SAFETY (prototype): same caveat as Signal::get.
-        unsafe { &*self.inner.value.as_ptr() }
+    }
+    /// Tracked read returning an owned clone (`T: Clone`).
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.prepare();
+        self.inner
+            .value
+            .borrow()
             .as_ref()
             .expect("memo not initialized")
+            .clone()
     }
-    pub fn get_untracked(&self) -> &T {
+    pub fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
         if self.inner.dirty.get() {
             self.inner.recompute();
         }
-        unsafe { &*self.inner.value.as_ptr() }
+        self.inner
+            .value
+            .borrow()
             .as_ref()
             .expect("memo not initialized")
+            .clone()
     }
     pub fn with<U>(&self, f: impl FnOnce(&T) -> U) -> U {
-        f(self.get())
+        self.prepare();
+        f(self
+            .inner
+            .value
+            .borrow()
+            .as_ref()
+            .expect("memo not initialized"))
     }
 }
 
@@ -479,13 +615,16 @@ pub fn create_memo<T: 'static>(compute: impl FnMut() -> T + 'static) -> ReadMemo
     // Weak capture breaks the observer -> memo -> observer Rc cycle.
     let cell: Rc<RefCell<Option<Rc<MemoImpl<T>>>>> = Rc::new(RefCell::new(None));
     let weak = Rc::downgrade(&cell);
-    let observer = create_observer(move || {
-        if let Some(cell) = weak.upgrade() {
-            if let Some(m) = cell.borrow().as_ref() {
-                m.recompute();
+    let observer = create_observer(
+        move || {
+            if let Some(cell) = weak.upgrade() {
+                if let Some(m) = cell.borrow().as_ref() {
+                    m.invalidate();
+                }
             }
-        }
-    });
+        },
+        true,
+    );
     let memo = Rc::new(MemoImpl {
         id: observer.id(),
         value: RefCell::new(None),
@@ -586,13 +725,16 @@ pub fn create_effect(compute: impl FnMut() -> Option<Box<dyn FnOnce()>> + 'stati
     // Weak capture breaks the observer -> effect -> observer Rc cycle.
     let cell: Rc<RefCell<Option<Rc<EffectImpl>>>> = Rc::new(RefCell::new(None));
     let weak = Rc::downgrade(&cell);
-    let observer = create_observer(move || {
-        if let Some(cell) = weak.upgrade() {
-            if let Some(e) = cell.borrow().as_ref() {
-                e.run();
+    let observer = create_observer(
+        move || {
+            if let Some(cell) = weak.upgrade() {
+                if let Some(e) = cell.borrow().as_ref() {
+                    e.run();
+                }
             }
-        }
-    });
+        },
+        false,
+    );
     let effect = Rc::new(EffectImpl {
         id: observer.id(),
         observer: observer.clone(),
@@ -613,11 +755,20 @@ pub fn create_effect(compute: impl FnMut() -> Option<Box<dyn FnOnce()>> + 'stati
 // Batch / untrack / root
 // ---------------------------------------------------------------------------
 
-/// Run `f` — prototype note: deferral is NOT implemented; notifications
-/// fire synchronously inside `f`. Kept for API compatibility with the
-/// eventual implementation.
+/// Run `f`, deferring effect notifications until the outermost batch
+/// ends. Effects dirtied multiple times run once, with final values.
+/// Reads inside the batch still see fresh values (memos recompute on
+/// demand). Nested batches flush only at the outermost exit.
 pub fn batch(f: impl FnOnce()) {
+    BATCH_DEPTH.with(|d| d.set(d.get() + 1));
     f();
+    let depth = BATCH_DEPTH.with(|d| {
+        d.set(d.get() - 1);
+        d.get()
+    });
+    if depth == 0 {
+        flush_pending();
+    }
 }
 
 /// Run `f` without tracking signal reads in the enclosing observer.
@@ -666,18 +817,18 @@ mod tests {
     #[test]
     fn signal_basic() {
         let (count, set_count) = create_signal(0);
-        assert_eq!(*count.get(), 0);
+        assert_eq!(count.get(), 0);
         set_count.set(5);
-        assert_eq!(*count.get(), 5);
+        assert_eq!(count.get(), 5);
     }
 
     #[test]
     fn signal_update() {
         let (count, set_count) = create_signal(0);
         set_count.update(|v| *v + 1);
-        assert_eq!(*count.get(), 1);
+        assert_eq!(count.get(), 1);
         set_count.update(|v| *v * 2);
-        assert_eq!(*count.get(), 2);
+        assert_eq!(count.get(), 2);
     }
 
     #[test]
@@ -687,7 +838,7 @@ mod tests {
         let runs_c = runs.clone();
         let _h = create_effect(move || {
             runs_c.set(runs_c.get() + 1);
-            let _ = *count.get();
+            let _ = count.get();
             None
         });
         set_count.set(0); // unchanged
@@ -699,10 +850,10 @@ mod tests {
     #[test]
     fn memo_basic() {
         let (count, set_count) = create_signal(2);
-        let doubled = create_memo(move || *count.get() * 2);
-        assert_eq!(*doubled.get(), 4);
+        let doubled = create_memo(move || count.get() * 2);
+        assert_eq!(doubled.get(), 4);
         set_count.set(3);
-        assert_eq!(*doubled.get(), 6);
+        assert_eq!(doubled.get(), 6);
     }
 
     #[test]
@@ -712,13 +863,13 @@ mod tests {
         let cc = call_count.clone();
         let doubled = create_memo(move || {
             cc.set(cc.get() + 1);
-            *count.get() * 2
+            count.get() * 2
         });
-        assert_eq!(*doubled.get(), 4);
-        assert_eq!(*doubled.get(), 4);
+        assert_eq!(doubled.get(), 4);
+        assert_eq!(doubled.get(), 4);
         assert_eq!(call_count.get(), 1);
         set_count.set(3);
-        assert_eq!(*doubled.get(), 6);
+        assert_eq!(doubled.get(), 6);
         assert_eq!(call_count.get(), 2);
     }
 
@@ -728,7 +879,7 @@ mod tests {
         let values = Rc::new(RefCell::new(Vec::new()));
         let vc = values.clone();
         let _h = create_effect(move || {
-            vc.borrow_mut().push(*count.get());
+            vc.borrow_mut().push(count.get());
             None
         });
         assert_eq!(*values.borrow(), vec![0]);
@@ -744,7 +895,7 @@ mod tests {
         let cleanups = Rc::new(RefCell::new(Vec::new()));
         let cc = cleanups.clone();
         let h = create_effect(move || {
-            let c = *count.get();
+            let c = count.get();
             let cc = cc.clone();
             Some(Box::new(move || cc.borrow_mut().push(c)) as Box<dyn FnOnce()>)
         });
@@ -761,7 +912,7 @@ mod tests {
         let values = Rc::new(RefCell::new(Vec::new()));
         let vc = values.clone();
         let handle = create_effect(move || {
-            vc.borrow_mut().push(*count.get());
+            vc.borrow_mut().push(count.get());
             None
         });
         set_count.set(1);
@@ -779,7 +930,7 @@ mod tests {
             let root = Root::new();
             let vc = values.clone();
             root.create_effect(move || {
-                vc.borrow_mut().push(*count.get());
+                vc.borrow_mut().push(count.get());
                 None
             });
             set_count.set(1);
@@ -795,7 +946,7 @@ mod tests {
         let values = Rc::new(RefCell::new(Vec::new()));
         let vc = values.clone();
         let _h = create_effect(move || {
-            let v = untrack(|| *count.get());
+            let v = untrack(|| count.get());
             vc.borrow_mut().push(v);
             None
         });
@@ -808,18 +959,97 @@ mod tests {
     fn diamond_memo() {
         let (a, set_a) = create_signal(1);
         let a2 = a.clone();
-        let b = create_memo(move || *a.get() + 1);
-        let c = create_memo(move || *a2.get() * 2);
+        let b = create_memo(move || a.get() + 1);
+        let c = create_memo(move || a2.get() * 2);
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sc = seen.clone();
         let _h = create_effect(move || {
-            sc.borrow_mut().push(*b.get() + *c.get());
+            sc.borrow_mut().push(b.get() + c.get());
             None
         });
         set_a.set(2);
-        // b=3, c=4 => 7 (prototype: may contain intermediate glitches,
-        // final value must be consistent)
-        assert_eq!(seen.borrow().last(), Some(&7));
+        // b=3, c=4 => 7, exactly one additional (glitch-free) run.
+        assert_eq!(*seen.borrow(), vec![4, 7]);
+    }
+
+    #[test]
+    fn diamond_no_glitch_runs() {
+        // Phase 7: effect reads the signal AND both derived memos.
+        // Every observed tuple must be mutually consistent, and the
+        // effect must run exactly once per set.
+        let (a, set_a) = create_signal(1);
+        let a2 = a.clone();
+        let a3 = a.clone();
+        let b = create_memo(move || a2.get() + 1);
+        let c = create_memo(move || a3.get() * 10);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sc = seen.clone();
+        let ac = a.clone();
+        let bc = b.clone();
+        let cc = c.clone();
+        let _h = create_effect(move || {
+            sc.borrow_mut().push((ac.get(), bc.get(), cc.get()));
+            None
+        });
+        set_a.set(2);
+        set_a.set(3);
+        assert_eq!(
+            *seen.borrow(),
+            vec![(1, 2, 10), (2, 3, 20), (3, 4, 30)],
+            "every run consistent, no stale-memo glitch, no duplicate runs"
+        );
+    }
+
+    #[test]
+    fn chained_memo_no_glitch() {
+        let (a, set_a) = create_signal(1);
+        let m1 = create_memo(move || a.get() + 1);
+        let m1c = m1.clone();
+        let m2 = create_memo(move || m1c.get() * 2);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sc = seen.clone();
+        let m2c = m2.clone();
+        let _h = create_effect(move || {
+            sc.borrow_mut().push(m2c.get());
+            None
+        });
+        set_a.set(10);
+        assert_eq!(*seen.borrow(), vec![4, 22]);
+    }
+
+    #[test]
+    fn batch_defers_and_dedups() {
+        let (a, set_a) = create_signal(0);
+        let runs = Rc::new(Cell::new(0));
+        let seen = Rc::new(Cell::new(0));
+        let rc = runs.clone();
+        let sc = seen.clone();
+        let ac = a.clone();
+        let _h = create_effect(move || {
+            rc.set(rc.get() + 1);
+            sc.set(ac.get());
+            None
+        });
+        assert_eq!(runs.get(), 1);
+        batch(|| {
+            set_a.set(1);
+            set_a.set(2);
+            batch(|| set_a.set(3));
+            assert_eq!(runs.get(), 1, "no runs inside batch");
+        });
+        assert_eq!(runs.get(), 2, "one deduped run after batch");
+        assert_eq!(seen.get(), 3, "effect observes final value");
+    }
+
+    #[test]
+    fn get_returns_owned_clone_usable_across_set() {
+        let (s, set_s) = create_signal(String::from("one"));
+        let held = s.get(); // owned String, sound across set()
+        set_s.set(String::from("two"));
+        assert_eq!(held, "one");
+        assert_eq!(s.get(), "two");
+        // with() borrows without Clone bound on the value type usage.
+        assert_eq!(s.with(|v| v.len()), 3);
     }
 
     #[test]
@@ -832,7 +1062,7 @@ mod tests {
             let root = Root::new();
             root.create_effect(move || {
                 r.set(r.get() + 1);
-                let _ = *s.get();
+                let _ = s.get();
                 None
             });
             set_s.set(1);

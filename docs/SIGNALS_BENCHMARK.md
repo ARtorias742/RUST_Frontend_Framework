@@ -115,16 +115,19 @@ prototyped, which is future work — not claimed here.
 
 ## Known prototype limitations / correctness risks
 
-1. **`Signal::get()` returns `&T` via a raw pointer.** Holding it across a
-   `set()` on the same signal is unsound. Must be resolved before any
-   non-prototype use (clone-on-read or `with()`-only API). Documented in
-   the crate; `#![forbid(unsafe_code)]` is *not* claimed for this crate.
-2. **Diamond glitches:** an effect reading both a signal and a memo derived
-   from it can observe a stale memo value and run twice (see the native
-   example comment). Needs topological levels / deferred dirty propagation.
-3. **`batch()` is a pass-through** — no notification deferral/dedup.
-4. Memos recompute eagerly on invalidation (no lazy-only mode); effects
-   run synchronously inside `set()`.
+1. **`Signal::get()` soundness — FIXED in Phase 7.** `get()` now returns
+   an owned clone (`T: Clone`); `with()` remains the zero-clone
+   borrow-scoped read. The prototype's raw-pointer `&T` return is
+   removed. Breaking for prototype users: `*sig.get()` → `sig.get()`.
+2. **Diamond glitches — FIXED in Phase 7.** Invalidation marks memos
+   dirty and queues effects deduplicated (memos before effects); memos
+   recompute lazily on read. Remaining limit: self-triggering effects
+   (setting a signal read during their own run) are not re-queued.
+3. **`batch()` — IMPLEMENTED in Phase 7.** Notifications defer to the
+   outermost batch exit; effects run once with final values.
+4. Memos recompute lazily on read after invalidation (Phase 7); effects
+   run from the scheduling queue, still synchronous with the outermost
+   `set()`/`batch()` exit.
 5. Single-threaded only; no SSR/hydration story for signals yet.
 
 ## Recommendation
@@ -135,9 +138,10 @@ opt-in prototype** (`signals` feature on the facade, default off).
 Rationale: propagation cost strongly favours signals (0.18 ms fan-out vs
 2.08 ms vdom reorder, caveats above), but (a) bundle advantage at
 hello-world scale is only −9% because the bindgen floor dominates,
-(b) there is no signals view layer, (c) `get()` soundness and diamond
-glitches are unresolved. Pivoting the default now would trade a working
-renderer for a reactive core.
+(b) there is no signals view layer, (c) formerly `get()` soundness and diamond
+glitches — both fixed in Phase 7, verified by tests. Pivoting the default
+now would still trade a working renderer for a reactive core with no view
+layer.
 
 **Revisit after:** (1) Phase 2 size pipeline (`wasm-opt -Oz`, twiggy/
 cargo-bloat attribution, competitor hello-worlds under identical flags);
@@ -147,3 +151,8 @@ propagation. Success criteria to re-decide then: signals app ≤ hooks app
 size under the optimized pipeline **and** ≥3× faster end-to-end
 counter/todo updates in a real (headless) DOM, with zero glitch runs
 observed in the diamond test.
+
+(Phase 7 update: criteria (3) sound read API + glitch-free propagation
+are now met and tested natively; criteria (1) optimized-pipeline size and
+(2) the view layer remain open, so the NO-GO-for-pivot decision stands
+until those land.)

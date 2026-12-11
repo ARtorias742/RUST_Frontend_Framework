@@ -13,7 +13,7 @@ use ferrum_signals::{create_effect, create_memo, create_signal};
 fn main() {
     let (count, set_count) = create_signal(0i32);
     let count2 = count.clone();
-    let doubled = create_memo(move || *count2.get() * 2);
+    let doubled = create_memo(move || count2.get() * 2);
 
     // Runs once now, then only when `doubled` changes. (Reading both the
     // source signal and a derived memo in one effect can glitch in this
@@ -26,5 +26,5 @@ fn main() {
     for _ in 0..3 {
         set_count.update(|c| c + 1);
     }
-    assert_eq!(*count.get(), 3);
+    assert_eq!(count.get(), 3);
 }

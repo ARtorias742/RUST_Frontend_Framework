@@ -327,3 +327,48 @@ Still open (documented in ECOSYSTEM.md): DOM portals, i18n runtime,
 animation/FLIP runtime, drag-and-drop helpers, IndexedDB wrapper,
 trybuild UI snapshots for `rsx!` errors, state-preserving hot
 patching in `ferrum dev` (rebuild+reload is the current behaviour).
+
+---
+
+## 15. Phase 7 outcome (ecosystem closure, in progress)
+
+Precondition (user-directed, done first): the project license changed from
+Apache-2.0 to **dual licensing** — AGPL-3.0-or-later open source plus a
+separate commercial license from the copyright holder for use on non-AGPL
+terms (see `LICENSING.md`/`COPYRIGHT`). Earlier Apache releases keep their
+original terms for the code as distributed.
+
+Delivered in this batch (closing §14 items, all natively tested):
+
+- **DOM portals**: `VNode::Portal` + `Portal { to: "id" } { children }` in
+  `rsx!`; `TreeRenderer` mounts/updates/hydrates/unmounts portal subtrees
+  in the resolved target element (`Renderer::portal_target`, default
+  inline fallback), implemented by the web backend (`getElementById`) and
+  the headless backend. Missing target = inline fallback; a target that
+  appears later takes over on next render (subtree remounts — targets are
+  expected to be stable app-shell nodes). SSR renders children inline;
+  hydration moves the (instance-preserving) DOM into the target. Portal
+  children contribute no nodes at the logical position, so sibling
+  reordering cannot rip them out. Tests: `ferrum-testing/tests/phase7.rs`
+  (portal mount/update/unmount/reorder/hooks/hydration), SSR inline test.
+- **i18n runtime**: `ferrum_core::i18n` — `Catalog`/`Translator` with
+  locale fallback chain (`fr-ca → fr → default`), `{placeholder}`
+  interpolation with `{{`/`}}` escapes, simplified `zero/one/other`
+  plurals, and Context integration (`i18n_provider`/`use_i18n`) working
+  in CSR, headless, and SSR. Unit + headless + SSR tests.
+- **Signals hardening** (Phase 1 revisit criteria 1 & 3 + `batch`):
+  `get()` is now sound clone-on-read (`with()` stays zero-clone);
+  `batch()` defers and deduplicates; propagation is glitch-free —
+  invalidation marks memos dirty and queues effects (memos prioritized),
+  so effects never observe stale memos and run once per change
+  (diamond/chained-memo tests pin zero glitch runs). Examples/bench
+  updated to the owned-read API. Still open from the revisit list: the
+  signals view layer and any pivot decision (unchanged: not default).
+- **`rsx!` compile-fail doctests** in `ferrum-core` (unbalanced `rsx!`,
+  `Portal` without `to:`, `Suspense` without `fallback:`) — the cheap
+  stand-in for trybuild UI snapshots; exact-stderr snapshots remain open.
+
+Still open after Phase 7: animation/FLIP runtime, drag-and-drop helpers,
+IndexedDB wrapper, exact trybuild snapshots, state-preserving hot
+patching in `ferrum dev`, streaming/deferred SSR suspense, wasm dynamic
+`import()` code splitting (blocked on the component model), Actix.
