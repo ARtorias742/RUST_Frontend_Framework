@@ -250,3 +250,101 @@ fn hydration_recovers_tag_mismatch() {
     assert_eq!(stats.tag_replaced, 1, "{stats:?}");
     assert_eq!(root.inner_html(), "<div><span>new</span></div>");
 }
+
+// --- Phase 3: error boundaries, unmount leak loop, preventDefault -----------
+
+#[component]
+fn BoomInBrowser(explode: bool) -> VNode {
+    if *explode {
+        // Simulated render error (see test note below): records into
+        // the innermost boundary exactly like a caught panic would.
+        ferrum_core::hooks::record_render_error("browser-boom".to_string());
+        return ::ferrum_core::VNode::Empty;
+    }
+    rsx! { p { "fine" } }
+}
+
+#[wasm_bindgen_test]
+fn error_boundary_catches_in_browser_and_recovers() {
+    // NOTE: a real panic cannot be caught in this environment:
+    // wasm32-unknown-unknown's std is built panic=abort (no EH
+    // target feature), so catch_unwind traps instead. The component
+    // above therefore simulates the error via record_render_error,
+    // which is the exact path a caught panic takes on native
+    // targets (covered by ferrum-testing/tests/phase3.rs). This
+    // test verifies the browser DOM fallback/recovery rendering.
+    let root = fresh_root();
+    let mut r = WebRenderer::new(root.clone());
+    let tree = |explode: bool| {
+        rsx! {
+            div {
+                ErrorBoundary {
+                    fallback: move |msg: &str| rsx! { p { class: "fb", "caught:{msg}" } },
+                } {
+                    BoomInBrowser { explode: explode }
+                }
+            }
+        }
+    };
+    r.render(&tree(false));
+    assert!(root.inner_html().contains("fine"), "{}", root.inner_html());
+    r.render(&tree(true));
+    assert!(
+        root.inner_html().contains("caught:browser-boom"),
+        "{}",
+        root.inner_html()
+    );
+    r.render(&tree(false));
+    assert!(root.inner_html().contains("fine"), "{}", root.inner_html());
+}
+
+#[wasm_bindgen_test]
+fn unmount_detaches_listeners_repeatedly_without_leaking_dom() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let root = fresh_root();
+    let fired = Rc::new(Cell::new(0));
+    let mut last_button: Option<HtmlElement> = None;
+    for _ in 0..50 {
+        let mut r = WebRenderer::new(root.clone());
+        let f = fired.clone();
+        r.render(&rsx! { button { onclick: move |_| f.set(f.get() + 1), "go" } });
+        let button: HtmlElement = root.first_child().unwrap().dyn_into().unwrap();
+        button.click();
+        last_button = Some(button);
+        r.unmount();
+        assert_eq!(root.inner_html(), "", "DOM leaked after unmount");
+        assert!(!root.has_child_nodes());
+    }
+    // Exactly one fire per mount-loop click.
+    assert_eq!(fired.get(), 50);
+    // Clicking the detached button must not fire: its listener was
+    // removed on unmount (regression: remove used "onclick" not "click").
+    if let Some(btn) = last_button {
+        btn.click();
+    }
+    assert_eq!(fired.get(), 50, "listener leaked after unmount");
+}
+
+#[wasm_bindgen_test]
+fn prevent_default_applies_to_dom_event() {
+    let root = fresh_root();
+    let mut r = WebRenderer::new(root.clone());
+    r.render(&rsx! {
+        button {
+            onclick: move |e: &ferrum_core::FerrumEvent| e.prevent_default(),
+            "go"
+        }
+    });
+    let button: HtmlElement = root.first_child().unwrap().dyn_into().unwrap();
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let ev = web_sys::Event::new_with_event_init_dict("click", &init).unwrap();
+    let not_prevented = button.dispatch_event(&ev).unwrap();
+    assert!(
+        !not_prevented,
+        "dispatchEvent should return false when preventDefault was called"
+    );
+    assert!(ev.default_prevented());
+}

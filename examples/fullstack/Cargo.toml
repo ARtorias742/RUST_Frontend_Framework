@@ -1,0 +1,33 @@
+[package]
+name = "example-fullstack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "example_fullstack"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "example-fullstack-server"
+path = "src/main.rs"
+
+[dependencies]
+ferrum-core = { workspace = true }
+ferrum-web = { workspace = true, features = ["styling", "hydration-data", "head", "server-fn-client"] }
+ferrum-data = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true }
+
+# Server-only deps: ferrum-axum (Axum) must NOT be compiled for wasm —
+# the #[server]-generated handlers/routes are cfg(not(wasm32)) and are
+# the only items referencing it.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ferrum-axum = { workspace = true }
+ferrum-ssr = { workspace = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }

@@ -20,5 +20,4 @@ name = "ferrum"
 path = "src/main.rs"
 
 [dependencies]
-ferrum-registry = { workspace = true }
 ferrum-security = { workspace = true }

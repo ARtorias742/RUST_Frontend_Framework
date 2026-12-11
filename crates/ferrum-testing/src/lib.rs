@@ -322,6 +322,15 @@ impl TestRenderer {
         ferrum_core::hooks::flush_effects(&effects);
     }
 
+    /// Unmount the whole tree (effect cleanups run, listeners detach).
+    pub fn unmount(&self) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.render_fn = None;
+            inner.tree.unmount();
+        }
+    }
+
     /// Re-run the render closure (diff into the headless DOM).
     pub fn re_render(&self) {
         TestRenderer::rerender(&self.inner);

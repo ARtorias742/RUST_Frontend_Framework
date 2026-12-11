@@ -1,0 +1,16 @@
+[package]
+name = "example-js-framework-benchmark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ferrum-core = { workspace = true }
+ferrum-web = { workspace = true, features = ["styling"] }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true }

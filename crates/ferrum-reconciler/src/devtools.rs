@@ -22,6 +22,11 @@ pub trait Observer {
     fn component_render(&self, id: u64, name: &'static str, hooks: &[HookInfo]);
     /// A component instance was unmounted (effect cleanups have run).
     fn component_unmount(&self, id: u64, name: &'static str);
+    /// A component render panicked and was caught by an error boundary
+    /// (Phase 3). Default: ignored.
+    fn component_error(&self, id: u64, name: &'static str, message: &str) {
+        let _ = (id, name, message);
+    }
 }
 
 thread_local! {
@@ -53,5 +58,11 @@ pub(crate) fn report_render(id: u64, name: &'static str, hooks: &[HookInfo]) {
 pub(crate) fn report_unmount(id: u64, name: &'static str) {
     if let Some(o) = observer() {
         o.component_unmount(id, name);
+    }
+}
+
+pub(crate) fn report_error(id: u64, name: &'static str, message: &str) {
+    if let Some(o) = observer() {
+        o.component_error(id, name, message);
     }
 }

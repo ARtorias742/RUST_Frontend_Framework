@@ -72,6 +72,24 @@ fn render_node(v: &VNode, indent: usize, out: &mut String) {
                 render_node(c, indent, out);
             }
         }
+        VNode::ErrorBoundary(b) => {
+            out.push_str(&pad);
+            out.push_str("<ErrorBoundary>\n");
+            for c in &b.children {
+                render_node(c, indent + 1, out);
+            }
+            out.push_str(&pad);
+            out.push_str("</ErrorBoundary>\n");
+        }
+        VNode::Suspense(b) => {
+            out.push_str(&pad);
+            out.push_str("<Suspense>\n");
+            for c in &b.children {
+                render_node(c, indent + 1, out);
+            }
+            out.push_str(&pad);
+            out.push_str("</Suspense>\n");
+        }
         VNode::Empty => {}
     }
 }

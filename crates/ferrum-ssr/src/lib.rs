@@ -50,16 +50,68 @@ pub fn render_stream<W: std::io::Write>(vnode: &VNode, out: &mut W) -> std::io::
 }
 
 /// Render a complete HTML document (doctype, head, title, scoped styles).
+/// Title/meta/link entries registered via `ferrum_core::head` during the
+/// body render are emitted here (a registered title overrides `title`).
 pub fn render_document(title: &str, body: &str) -> String {
+    render_document_with_state(title, body, None)
+}
+
+/// Like [`render_document`], plus an optional hydration-state JSON string
+/// embedded as `<script id="ferrum-data" type="application/json">`.
+/// The caller serializes (e.g. `serde_json::to_string`); `<` is escaped
+/// to `\u003c` so the payload cannot break out of the script element.
+pub fn render_document_with_state(title: &str, body: &str, state_json: Option<&str>) -> String {
     let styles = ferrum_styling::stylesheet();
+    let entries = ferrum_core::head::head_entries();
+    let doc_title = entries
+        .iter()
+        .find_map(|e| match e {
+            ferrum_core::HeadEntry::Title(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .unwrap_or(title);
+    let mut head_extra = String::new();
+    for e in &entries {
+        match e {
+            ferrum_core::HeadEntry::Title(_) => {}
+            ferrum_core::HeadEntry::Meta {
+                name,
+                content,
+                property,
+            } => {
+                let attr = if *property { "property" } else { "name" };
+                head_extra.push_str(&format!(
+                    "<meta {attr}=\"{}\" content=\"{}\" />\n",
+                    escape_attr(name),
+                    escape_attr(content)
+                ));
+            }
+            ferrum_core::HeadEntry::Link { rel, href } => {
+                head_extra.push_str(&format!(
+                    "<link rel=\"{}\" href=\"{}\" />\n",
+                    escape_attr(rel),
+                    escape_attr(href)
+                ));
+            }
+        }
+    }
+    let state_script = match state_json {
+        Some(json) => format!(
+            "<script id=\"ferrum-data\" type=\"application/json\">{}</script>\n",
+            json.replace('<', "\\u003c")
+        ),
+        None => String::new(),
+    };
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\
-         <title>{}</title>\n<style id=\"ferrum-styles\">{}</style>\n</head>\n\
-         <body><div id=\"app\">{}</div></body>\n</html>\n",
-        escape_text(title),
+         <title>{}</title>\n{head_extra}<style id=\"ferrum-styles\">{}</style>\n</head>\n\
+         <body><div id=\"app\">{}</div>{state_script}</body>\n</html>\n",
+        escape_text(doc_title),
         styles,
-        body
+        body,
+        head_extra = head_extra,
+        state_script = state_script,
     )
 }
 
@@ -102,10 +154,60 @@ fn write_node<W: std::fmt::Write>(vnode: &VNode, out: &mut W) {
         }
         VNode::Component(c) => {
             // Fresh instance per SSR pass; effects are discarded.
+            // Panics are caught into the innermost error boundary
+            // (Phase 3); without one they propagate as before.
             let instance = Instance::new(c.name);
             let effects: EffectQueue = Rc::new(std::cell::RefCell::new(Vec::new()));
-            let rendered = render_with(&instance, Rc::new(|| {}), effects, || c.props.render());
-            write_node(&rendered, out);
+            match ferrum_core::hooks::catch_unwind_render(|| {
+                render_with(&instance, Rc::new(|| {}), effects, || c.props.render())
+            }) {
+                Ok(rendered) => write_node(&rendered, out),
+                Err(_) => { /* boundary records it; render nothing here */ }
+            }
+        }
+        VNode::ErrorBoundary(b) => {
+            // Buffer the subtree: on a caught panic the fallback
+            // replaces it wholesale (no partial HTML leaks out).
+            let frame = Rc::new(ferrum_core::hooks::BoundaryFrame::new());
+            ferrum_core::hooks::push_error_boundary(frame.clone());
+            let mut buf = String::new();
+            for child in &b.children {
+                write_node(child, &mut buf);
+            }
+            ferrum_core::hooks::pop_error_boundary();
+            let caught = frame.error.borrow_mut().take();
+            match caught {
+                Some(msg) => {
+                    if let Some(on_error) = &b.on_error {
+                        on_error(&msg);
+                    }
+                    let fb = (b.fallback)(&msg);
+                    write_node(&fb, out);
+                }
+                None => {
+                    let _ = out.write_str(&buf);
+                }
+            }
+        }
+        VNode::Suspense(b) => {
+            // SSR suspense (alpha): children are rendered into a buffer;
+            // if anything suspends, the fallback is written inline.
+            // Deferred/out-of-order streaming of suspended subtrees is
+            // NOT implemented — `render_stream` chunks do not wait for
+            // suspended boundaries. Hydration then starts from the
+            // fallback and swaps in content once data arrives.
+            let frame = Rc::new(ferrum_core::hooks::SuspenseFrame::new());
+            ferrum_core::hooks::push_suspense_boundary(frame.clone());
+            let mut buf = String::new();
+            for child in &b.children {
+                write_node(child, &mut buf);
+            }
+            ferrum_core::hooks::pop_suspense_boundary();
+            if frame.suspended.get() {
+                write_node(&b.fallback, out);
+            } else {
+                let _ = out.write_str(&buf);
+            }
         }
         VNode::Fragment(children) => {
             for child in children {

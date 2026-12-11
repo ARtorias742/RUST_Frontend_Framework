@@ -15,8 +15,42 @@ pub enum VNode {
     /// A context provider (see [`crate::hooks::Context`]). Transparent to the
     /// DOM; renderers push the value while traversing its children.
     Provider(ProviderNode),
+    /// Error boundary: if rendering any descendant component panics
+    /// (and the panic is catchable — see `crate::hooks` docs on
+    /// `panic="abort"`), the subtree is replaced by `fallback(error)`.
+    ErrorBoundary(ErrorBoundaryNode),
+    /// Suspense boundary: if any descendant calls `crate::hooks::suspend`
+    /// during render (e.g. `ferrum_data::use_query_suspend` while loading),
+    /// the subtree is replaced by `fallback` until it renders without
+    /// suspending.
+    Suspense(SuspenseNode),
     /// Renders nothing.
     Empty,
+}
+
+/// Fallback builder for an error boundary: error message -> UI.
+pub type ErrorFallback = std::rc::Rc<dyn Fn(&str) -> VNode>;
+/// Error reporting callback for an error boundary.
+pub type ErrorHandler = std::rc::Rc<dyn Fn(&str)>;
+
+/// An error-boundary node (see [`VNode::ErrorBoundary`]).
+#[derive(Clone)]
+pub struct ErrorBoundaryNode {
+    /// Builds the fallback UI from the panic/error message.
+    pub fallback: ErrorFallback,
+    /// Optional side-channel invoked once per caught error (logging,
+    /// DevTools/crash reporting). Called by renderers when the fallback
+    /// is shown.
+    pub on_error: Option<ErrorHandler>,
+    pub children: Vec<VNode>,
+}
+
+/// A suspense-boundary node (see [`VNode::Suspense`]).
+#[derive(Clone)]
+pub struct SuspenseNode {
+    /// Rendered while the subtree is suspended.
+    pub fallback: Box<VNode>,
+    pub children: Vec<VNode>,
 }
 
 /// A context provider node.
@@ -124,6 +158,8 @@ impl std::fmt::Debug for VNode {
             VNode::Component(c) => write!(f, "Component({:?})", c),
             VNode::Fragment(ch) => write!(f, "Fragment({:?})", ch),
             VNode::Provider(p) => write!(f, "Provider({:?})", p.children),
+            VNode::ErrorBoundary(b) => write!(f, "ErrorBoundary({:?})", b.children),
+            VNode::Suspense(b) => write!(f, "Suspense({:?})", b.children),
             VNode::Empty => write!(f, "Empty"),
         }
     }
@@ -185,6 +221,39 @@ impl VNode {
             name,
             key,
             props: std::rc::Rc::new(props),
+        })
+    }
+
+    /// Wrap `children` in an error boundary (see [`VNode::ErrorBoundary`]).
+    pub fn error_boundary(
+        fallback: impl Fn(&str) -> VNode + 'static,
+        children: Vec<VNode>,
+    ) -> VNode {
+        VNode::ErrorBoundary(ErrorBoundaryNode {
+            fallback: std::rc::Rc::new(fallback),
+            on_error: None,
+            children,
+        })
+    }
+
+    /// Error boundary with an `on_error` reporting hook.
+    pub fn error_boundary_with(
+        fallback: ErrorFallback,
+        on_error: Option<ErrorHandler>,
+        children: Vec<VNode>,
+    ) -> VNode {
+        VNode::ErrorBoundary(ErrorBoundaryNode {
+            fallback,
+            on_error,
+            children,
+        })
+    }
+
+    /// Wrap `children` in a suspense boundary (see [`VNode::Suspense`]).
+    pub fn suspense(fallback: VNode, children: Vec<VNode>) -> VNode {
+        VNode::Suspense(SuspenseNode {
+            fallback: Box::new(fallback),
+            children,
         })
     }
 

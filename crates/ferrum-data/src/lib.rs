@@ -110,6 +110,9 @@ struct QueryEntry {
     state: RefCell<QueryState>,
     watchers: Watchers,
     inflight: Cell<bool>,
+    /// Bumped by `Client::invalidate`; in-flight completions carrying an
+    /// older generation are discarded (race/cancellation safety).
+    generation: Cell<u64>,
 }
 
 impl QueryEntry {
@@ -156,9 +159,34 @@ impl Client {
         })
     }
 
-    /// Drop a cached query (it will refetch on next use).
+    /// Drop a cached query (it will refetch on next use). Any in-flight
+    /// fetch for the entry is generation-invalidated: its result will
+    /// be discarded instead of written into the cache/watchers.
     pub fn invalidate(&self, key: &str) {
+        if let Some(entry) = self.cache.borrow().get(key) {
+            entry.generation.set(entry.generation.get() + 1);
+        }
         self.cache.borrow_mut().remove(key);
+    }
+
+    /// Prime the cache with a server-provided value (hydration state
+    /// transfer, Phase 4): subsequent `use_query(key)` returns
+    /// `Ok(value)` immediately without fetching. Bumps the generation
+    /// so any in-flight fetch for the same entry is discarded.
+    pub fn prime<T: Clone + 'static>(&self, key: &str, value: T) {
+        self.prime_result(key, Ok::<T, String>(value));
+    }
+
+    /// Prime with a `Result` (server-resolved Ok or Err).
+    pub fn prime_result<T: Clone + 'static>(&self, key: &str, result: Result<T, String>) {
+        let entry = self.entry_for(key);
+        entry.generation.set(entry.generation.get() + 1);
+        *entry.state.borrow_mut() = match result {
+            Ok(v) => QueryState::Ok(Rc::new(v)),
+            Err(e) => QueryState::Err(e),
+        };
+        entry.inflight.set(false);
+        entry.notify();
     }
 
     fn entry_for(&self, key: &str) -> Rc<QueryEntry> {
@@ -169,6 +197,7 @@ impl Client {
             state: RefCell::new(QueryState::Loading),
             watchers: RefCell::new(Vec::new()),
             inflight: Cell::new(false),
+            generation: Cell::new(1),
         });
         self.cache
             .borrow_mut()
@@ -220,12 +249,21 @@ where
     if need_spawn {
         entry.inflight.set(true);
         let entry2 = entry.clone();
+        let generation = entry.generation.get();
         let fut = fetch();
         let started = tick();
         let key = key.to_string();
         emit_request(&key, RequestPhase::Start, started, None);
         (client.executor)(Box::pin(async move {
-            match fut.await {
+            let result = fut.await;
+            // Race/cancellation guard (Phase 3): if the entry was
+            // invalidated while in flight, discard the result — do not
+            // write state or notify watchers with stale data.
+            if entry2.generation.get() != generation {
+                entry2.inflight.set(false);
+                return;
+            }
+            match result {
                 Ok(v) => {
                     *entry2.state.borrow_mut() = QueryState::Ok(Rc::new(v));
                     entry2.inflight.set(false);
@@ -250,6 +288,14 @@ where
 
 /// `useQuery`: subscribe to `key`, fetching with `fetch` on first use.
 /// Re-renders the component when the query settles.
+///
+/// Lifecycle/cancellation: the watcher is unregistered on unmount
+/// (`QuerySlot::drop`). An in-flight fetch future itself is *not*
+/// aborted (executors like `spawn_local` cannot cancel), but its
+/// result is generation-guarded: if the entry was invalidated while
+/// in flight, the completion is discarded (no state write, no
+/// notify). Completions for a key whose slot was replaced (key
+/// change) write only to the old entry, whose watchers are gone.
 pub fn use_query<T, F, Fut>(client: &Client, key: &str, fetch: F) -> QuerySnapshot<T>
 where
     T: Clone + 'static,
@@ -272,6 +318,38 @@ where
     let snapshot = state.entry.snapshot::<T>();
     drop(state);
     snapshot
+}
+
+/// Suspense-integrated query: returns `Some(value)` when ready,
+/// `None` while loading (and marks the innermost suspense boundary
+/// via `ferrum_core::hooks::suspend`), and records the error into
+/// the innermost error boundary (panicking if there is none).
+///
+/// ```ignore
+/// rsx! { Suspense { fallback: rsx!{ p { "Loading…" } } } {
+///     UserCard { client: client.clone() }   // uses use_query_suspend
+/// } }
+/// ```
+pub fn use_query_suspend<T, F, Fut>(client: &Client, key: &str, fetch: F) -> Option<T>
+where
+    T: Clone + 'static,
+    F: Fn() -> Fut + 'static,
+    Fut: Future<Output = Result<T, String>> + 'static,
+{
+    match use_query(client, key, fetch) {
+        QuerySnapshot::Loading => {
+            ferrum_core::hooks::suspend();
+            None
+        }
+        QuerySnapshot::Ok(v) => Some(v),
+        QuerySnapshot::Err(e) => {
+            if ferrum_core::hooks::record_render_error(e.clone()) {
+                None
+            } else {
+                panic!("{e}");
+            }
+        }
+    }
 }
 
 fn next_watcher_id() -> u64 {

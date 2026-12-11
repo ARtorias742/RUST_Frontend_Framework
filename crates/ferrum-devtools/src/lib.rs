@@ -60,6 +60,8 @@ pub enum TimelineKind {
     RequestStart,
     RequestSuccess,
     RequestError,
+    /// A component render panicked (caught by an error boundary).
+    RenderError,
 }
 
 impl TimelineKind {
@@ -72,7 +74,8 @@ impl TimelineKind {
             TimelineKind::ReducerDispatch => "dispatch",
             TimelineKind::RequestStart => "request",
             TimelineKind::RequestSuccess => "response",
-            TimelineKind::RequestError => "error",
+            TimelineKind::RequestError => "request-error",
+            TimelineKind::RenderError => "render-error",
         }
     }
 }
@@ -528,6 +531,14 @@ impl Observer for ReconcilerBridge {
     }
     fn component_unmount(&self, id: u64, name: &'static str) {
         self.0.record_unmount(id, name);
+    }
+    fn component_error(&self, id: u64, name: &'static str, message: &str) {
+        self.0.push_timeline(
+            TimelineKind::RenderError,
+            Some(id),
+            Some(name),
+            format!("{} panicked: {}", name, message),
+        );
     }
 }
 

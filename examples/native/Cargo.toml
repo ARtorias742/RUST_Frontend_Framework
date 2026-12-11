@@ -8,5 +8,5 @@ publish = false
 
 [dependencies]
 ferrum-core = { workspace = true }
-ferrum-native = { workspace = true }
+ferrum-native = { path = "../../experimental/ferrum-native" }
 example-shared = { workspace = true }

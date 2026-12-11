@@ -59,6 +59,11 @@ fn cmd_new(rest: &[String]) -> i32 {
         }
         std::fs::write(path, content)
     };
+    let web_features = match template {
+        Template::Spa => r#", features = ["router", "styling"]"#,
+        Template::Dashboard | Template::Ssr => r#", features = ["styling", "head"]"#,
+        Template::Blank => "",
+    };
     let cargo_toml = format!(
         r#"[package]
 name = "{name}"
@@ -69,12 +74,14 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-ferrum-core = {{ package = "ferrum-rs-core", version = "0.1" }}
-ferrum-web = "0.1"
+# Crates are not on crates.io yet: track the Ferrum repo by git.
+# After the 0.1 publish this becomes: ferrum-core = {{ package = "ferrum-rs-core", version = "0.1" }}
+ferrum-core = {{ package = "ferrum-rs-core", git = "https://github.com/ARtorias742/RUST_Frontend_Framework" }}
+ferrum-web = {{ git = "https://github.com/ARtorias742/RUST_Frontend_Framework"{} }}
 wasm-bindgen = "0.2"
 web-sys = "0.3"
 {}"#,
-        template.extra_deps()
+        web_features, template.extra_deps()
     );
     let index_html = r#"<!DOCTYPE html>
 <html lang="en">
@@ -149,10 +156,10 @@ impl Template {
         match self {
             Template::Blank => "",
             Template::Spa => {
-                "ferrum-router = { package = \"ferrum-rs-router\", version = \"0.1\" }\n"
+                "ferrum-router = { package = \"ferrum-rs-router\", git = \"https://github.com/ARtorias742/RUST_Frontend_Framework\" }\n"
             }
-            Template::Dashboard => "ferrum-components = \"0.1\"\nferrum-styling = \"0.1\"\n",
-            Template::Ssr => "ferrum-ssr = \"0.1\"\nferrum-styling = \"0.1\"\n",
+            Template::Dashboard => "ferrum-components = { git = \"https://github.com/ARtorias742/RUST_Frontend_Framework\" }\nferrum-styling = { git = \"https://github.com/ARtorias742/RUST_Frontend_Framework\" }\n",
+            Template::Ssr => "ferrum-ssr = { git = \"https://github.com/ARtorias742/RUST_Frontend_Framework\" }\nferrum-styling = { git = \"https://github.com/ARtorias742/RUST_Frontend_Framework\" }\n",
         }
     }
 
@@ -361,7 +368,7 @@ pub fn Button(
 
 const DIALOG_RS: &str = r#"use ferrum_core::{component, rsx, EventHandler, VNode};
 use ferrum_styling::css;
-use ferrum_ui_core::FocusScope;
+use ferrum_components::ui_core::FocusScope;
 
 /// A modal dialog. Render nothing when `open` is false.
 #[component]
@@ -420,7 +427,7 @@ pub fn Dialog(
 
 const MENU_RS: &str = r#"use ferrum_core::{component, rsx, EventHandler, VNode};
 use ferrum_styling::css;
-use ferrum_ui_core::RovingTabIndex;
+use ferrum_components::ui_core::RovingTabIndex;
 
 #[derive(Clone)]
 pub struct MenuItem {
@@ -463,7 +470,7 @@ pub fn Menu(open: bool, active: usize, items: Vec<MenuItem>, children: Vec<VNode
 
 const TABS_RS: &str = r#"use ferrum_core::{component, rsx, EventHandler, VNode};
 use ferrum_styling::css;
-use ferrum_ui_core::RovingTabIndex;
+use ferrum_components::ui_core::RovingTabIndex;
 
 #[derive(Clone)]
 pub struct TabItem { pub label: String, pub content: VNode }
@@ -535,21 +542,21 @@ const TEMPLATES: &[UiTemplate] = &[
         name: "dialog",
         version: "0.1.0",
         category: "overlay",
-        deps: &["ferrum-core", "ferrum-styling", "ferrum-ui-core"],
+        deps: &["ferrum-core", "ferrum-styling", "ferrum-components"],
         files: &[("dialog.rs", DIALOG_RS)],
     },
     UiTemplate {
         name: "menu",
         version: "0.1.0",
         category: "navigation",
-        deps: &["ferrum-core", "ferrum-styling", "ferrum-ui-core"],
+        deps: &["ferrum-core", "ferrum-styling", "ferrum-components"],
         files: &[("menu.rs", MENU_RS)],
     },
     UiTemplate {
         name: "tabs",
         version: "0.1.0",
         category: "navigation",
-        deps: &["ferrum-core", "ferrum-styling", "ferrum-ui-core"],
+        deps: &["ferrum-core", "ferrum-styling", "ferrum-components"],
         files: &[("tabs.rs", TABS_RS)],
     },
     UiTemplate {
@@ -561,8 +568,8 @@ const TEMPLATES: &[UiTemplate] = &[
     },
 ];
 
-fn template_registry() -> ferrum_registry::TemplateRegistry {
-    let mut registry = ferrum_registry::TemplateRegistry::new();
+fn template_registry() -> ferrum_dev::TemplateRegistry {
+    let mut registry = ferrum_dev::TemplateRegistry::new();
     for t in TEMPLATES {
         let files: Vec<&str> = t.files.iter().map(|(name, _)| *name).collect();
         registry.register(
@@ -781,7 +788,7 @@ fn cmd_release(rest: &[String]) -> i32 {
         eprintln!("error: release version {version} != workspace version {workspace_version}");
         return 1;
     }
-    if version.parse::<ferrum_registry::Version>().is_err() {
+    if version.parse::<ferrum_dev::Version>().is_err() {
         eprintln!("error: release version {version} is not MAJOR.MINOR.PATCH");
         return 1;
     }

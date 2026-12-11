@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>vanilla js-framework-benchmark (keyed)</title>
+</head>
+<body>
+<div class="container">
+  <div class="jumbotron">
+    <div class="row">
+      <div class="col-md-6"><h1>Vanilla (keyed)</h1></div>
+      <div class="col-md-6">
+        <div class="row">
+          <div class="col-sm-6 small"><button id="run" class="btn btn-primary btn-block" type="button">Create 1,000 rows</button></div>
+          <div class="col-sm-6 small"><button id="add" class="btn btn-primary btn-block" type="button">Append 1,000 rows</button></div>
+          <div class="col-sm-6 small"><button id="update" class="btn btn-primary btn-block" type="button">Update every 10th row</button></div>
+          <div class="col-sm-6 small"><button id="select" class="btn btn-primary btn-block" type="button">Select every 10th row</button></div>
+          <div class="col-sm-6 small"><button id="swap" class="btn btn-primary btn-block" type="button">Swap 2nd and 1000th row</button></div>
+          <div class="col-sm-6 small"><button id="remove" class="btn btn-primary btn-block" type="button">Remove every 10th row</button></div>
+          <div class="col-sm-6 small"><button id="hide" class="btn btn-primary btn-block" type="button">Hide all rows</button></div>
+          <div class="col-sm-6 small"><button id="clear" class="btn btn-primary btn-block" type="button">Clear</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <table class="table table-hover table-striped test-data"><tbody id="tbody"></tbody></table>
+</div>
+<script>
+(function () {
+  var ADJ=["pretty","large","big","small","tall","short","long","handsome","plain","quaint","clean","elegant","easy","angry","crazy","helpful","mushy","odd","unsightly","adorable","important","obnoxious","rapid","red","stiff","mystical","goofy","annoying","elastic","good","passionate","silly","sleepy","happy","jumpy","smelly","bored"];
+  var COL=["red","green","blue","yellow","purple","orange","black","white","grey","brown","pink","silver","gold","navy","teal","maroon"];
+  var NOUN=["table","chair","house","tree","car","book","phone","computer","river","mountain","ocean","bird","dog","cat","horse","fish"];
+  var seed = 0x9E3779B97F4A7C15 >>> 0;
+  function rnd() { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed; }
+  function pick(list) { return list[rnd() % list.length]; }
+  var nextId = 1;
+  var tbody = document.getElementById("tbody");
+  function rowHtml(r, selected) {
+    return '<tr' + (selected ? ' class="selected"' : '') + ' data-id="' + r.id + '">' +
+      '<td class="col-md-1">' + r.id + '</td>' +
+      '<td class="col-md-4"><a>' + r.label + '</a></td>' +
+      '<td class="col-md-1"><a><span class="glyphicon glyphicon-remove" aria-hidden="true"></span></a></td>' +
+      '<td class="col-md-6"></td></tr>';
+  }
+  function build(n) {
+    var rows = [], html = "";
+    for (var i = 0; i < n; i++) {
+      var r = { id: nextId++, label: pick(ADJ) + " " + pick(COL) + " " + pick(NOUN) };
+      rows.push(r); html += rowHtml(r, false);
+    }
+    return { rows: rows, html: html };
+  }
+  function $(id) { return document.getElementById(id); }
+  $("run").addEventListener("click", function () {
+    var b = build(1000); tbody.innerHTML = b.html;
+  });
+  $("add").addEventListener("click", function () {
+    var b = build(1000); tbody.insertAdjacentHTML("beforeend", b.html);
+  });
+  $("update").addEventListener("click", function () {
+    var trs = tbody.children;
+    for (var i = 0; i < trs.length; i += 10) {
+      var a = trs[i].children[1].firstElementChild;
+      a.textContent += " !!!";
+    }
+  });
+  $("select").addEventListener("click", function () {
+    var trs = tbody.children;
+    for (var i = 0; i < trs.length; i++) {
+      if (i % 10 === 9) trs[i].classList.add("selected"); else trs[i].classList.remove("selected");
+    }
+  });
+  $("swap").addEventListener("click", function () {
+    var trs = tbody.children;
+    if (trs.length > 1) {
+      var second = trs[1], last = trs[trs.length - 1];
+      var tmp = document.createElement("tr");
+      tbody.replaceChild(tmp, second); tbody.replaceChild(second, last); tbody.replaceChild(last, tmp);
+    }
+  });
+  $("remove").addEventListener("click", function () {
+    var trs = tbody.children;
+    for (var i = trs.length - 1; i >= 0; i--) { if (i % 10 === 9) trs[i].remove(); }
+  });
+  $("hide").addEventListener("click", function () { tbody.innerHTML = ""; });
+  $("clear").addEventListener("click", function () { tbody.innerHTML = ""; });
+})();
+</script>
+</body>
+</html>

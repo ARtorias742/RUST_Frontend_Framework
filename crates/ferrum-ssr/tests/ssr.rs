@@ -1,6 +1,6 @@
 //! Phase 7 gate: SSR rendering (components/hooks/context/escaping/void/stream).
 
-use ferrum_core::{component, rsx, use_context, use_state, Context};
+use ferrum_core::{component, rsx, use_context, use_state, Context, VNode};
 use ferrum_ssr::{render_chunks, render_document, render_stream, render_to_string};
 
 #[test]
@@ -77,4 +77,60 @@ fn stream_writes_flushed_chunks() {
     let mut buf = Vec::new();
     render_stream(&tree, &mut buf).unwrap();
     assert_eq!(String::from_utf8(buf).unwrap(), chunks.concat());
+}
+
+// --- Phase 3: SSR error boundaries & suspense --------------------------------
+
+#[test]
+fn ssr_error_boundary_replaces_panicking_subtree() {
+    #[component]
+    fn Boom() -> VNode {
+        panic!("ssr-boom");
+    }
+    #[component]
+    fn Fine() -> VNode {
+        rsx! { p { "fine" } }
+    }
+    let html = render_to_string(&rsx! {
+        div {
+            ErrorBoundary { fallback: move |m: &str| rsx! { p { class: "fb", "caught:{m}" } } } {
+                Boom {}
+            }
+            Fine {}
+        }
+    });
+    assert!(html.contains("caught:ssr-boom"), "{html}");
+    assert!(html.contains("fine"), "{html}");
+    assert!(!html.contains("Boom"), "{html}");
+}
+
+#[test]
+fn ssr_suspense_fallback_written_inline_when_suspended() {
+    #[component]
+    fn NeedsData() -> VNode {
+        ferrum_core::hooks::suspend();
+        VNode::Empty
+    }
+    let html = render_to_string(&rsx! {
+        div {
+            Suspense { fallback: rsx! { p { "loading" } } } {
+                NeedsData {}
+            }
+        }
+    });
+    assert_eq!(html, "<div><p>loading</p></div>");
+}
+
+#[test]
+fn ssr_suspense_renders_content_when_not_suspended() {
+    #[component]
+    fn Ready() -> VNode {
+        rsx! { p { "ready" } }
+    }
+    let html = render_to_string(&rsx! {
+        Suspense { fallback: rsx! { p { "loading" } } } {
+            Ready {}
+        }
+    });
+    assert_eq!(html, "<p>ready</p>");
 }

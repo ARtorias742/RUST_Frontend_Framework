@@ -16,6 +16,7 @@ publish = false
 ferrum-core = { workspace = true }
 ferrum-reconciler = { workspace = true }
 ferrum-testing = { workspace = true }
+ferrum-signals = { workspace = true }
 
 [[bench]]
 name = "reconcile"
@@ -23,6 +24,10 @@ harness = false
 
 [[bench]]
 name = "startup"
+harness = false
+
+[[bench]]
+name = "signals"
 harness = false
 
 [[bench]]

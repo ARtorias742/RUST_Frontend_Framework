@@ -1,0 +1,10 @@
+[package]
+name = "example-signals-counter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ferrum-signals = { workspace = true }

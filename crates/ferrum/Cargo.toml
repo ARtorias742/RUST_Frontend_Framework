@@ -17,18 +17,21 @@ name = "ferrum"
 [dependencies]
 ferrum-core = { workspace = true }
 ferrum-reconciler = { workspace = true }
-ferrum-web = { workspace = true }
+# Facade = batteries-included: explicitly enable ferrum-web opt-ins.
+ferrum-web = { workspace = true, features = ["router", "styling", "head", "server-fn-client", "hydration-data"] }
 ferrum-router = { workspace = true }
 ferrum-data = { workspace = true }
 ferrum-styling = { workspace = true }
 ferrum-components = { workspace = true }
 ferrum-ssr = { workspace = true }
-ferrum-native = { workspace = true }
-ferrum-lazy = { workspace = true }
 ferrum-testing = { workspace = true }
 ferrum-devtools = { workspace = true }
 ferrum-security = { workspace = true }
-ferrum-registry = { workspace = true }
-ferrum-ui = { workspace = true }
-ferrum-ui-core = { workspace = true }
+ferrum-lazy = { workspace = true }
+# Phase 1 prototype, opt-in only (see docs/SIGNALS_BENCHMARK.md).
+ferrum-signals = { workspace = true, optional = true }
+
+[features]
+default = []
+signals = ["dep:ferrum-signals"]
 

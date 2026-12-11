@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 ferrum-core = { workspace = true }
-ferrum-web = { workspace = true }
+ferrum-web = { workspace = true, features = ["router", "styling"] }
 ferrum-router = { workspace = true }
 ferrum-data = { workspace = true }
 wasm-bindgen = { workspace = true }

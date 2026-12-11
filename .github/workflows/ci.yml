@@ -40,8 +40,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      - name: Conformance gate
-        run: cargo test -p ferrum-conformance -- --nocapture
       - name: Security
         run: cargo test -p ferrum-security
 
@@ -54,7 +52,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo install wasm-pack --locked
       - name: wasm-bindgen tests (Chrome + Firefox)
-        run: wasm-pack test --headless --chrome --firefox crates/ferrum-web
+        # NOTE: wasm-pack takes the crate dir as cwd; passing it as a
+        # positional arg (the old form) fails manifest parsing. Verified
+        # locally in headless Chrome: 17/17 pass in ferrum-web.
+        working-directory: crates/ferrum-web
+        run: wasm-pack test --headless --chrome --firefox --features router,styling
 
   wasm-build:
     runs-on: ubuntu-latest
@@ -64,10 +66,10 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --target wasm32-unknown-unknown
-      - name: Size budget
-        run: |
-          cargo build --release --target wasm32-unknown-unknown -p example-counter-web
-          scripts/check-size.sh
+      - name: Size gate (Phase 2 budgets)
+        env:
+          CARGO_BUILD_JOBS: "4"
+        run: benchmarks/compare/measure.sh
 
   bench:
     runs-on: ubuntu-latest

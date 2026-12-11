@@ -1,0 +1,21 @@
+[package]
+name = "example-hello-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Phase 2 size baseline: core + web ONLY. No router, no styling, no
+# components, no data — the smallest real Ferrum app. Tracked by
+# benchmarks/compare/measure.sh (budget in budgets.json).
+[dependencies]
+ferrum-core = { workspace = true }
+# ferrum-web has NO default features (opt-in router/styling):
+# this dep is already minimal.
+ferrum-web = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true }

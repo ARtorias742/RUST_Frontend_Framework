@@ -7,10 +7,9 @@
 //!
 //! Serve with `trunk serve examples/realworld`.
 
-use ferrum_components::{Button, Card, Checkbox, EmptyState, Input, ThemeRoot};
+use ferrum_components::{Button, Card, Checkbox, EmptyState, Input, Modal, ThemeRoot};
 use ferrum_core::{component, rsx, use_effect_every, use_state, FerrumEvent, VNode};
 use ferrum_styling::Theme;
-use ferrum_ui::Dialog;
 use ferrum_web::{AppHandle, FerrumEventExt};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -226,7 +225,7 @@ fn TaskBoard() -> VNode {
                     {body}
                 }
                 p { class: "hint", "Built with the public ferrum API only." }
-                Dialog {
+                Modal {
                     open: about_open,
                     title: "About this demo",
                     on_close: Some(Rc::new(move |_: &FerrumEvent| set_about_open.set(false)) as ferrum_core::EventHandler),

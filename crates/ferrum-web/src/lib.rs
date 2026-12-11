@@ -3,10 +3,31 @@
 //! Web renderer: a [`Renderer`] backend over `web-sys` + the shared
 //! [`TreeRenderer`] reconciler, plus [`AppHandle`], the host that owns the
 //! render loop and flushes effects after each commit.
+//!
+//! ## Event model (Phase 3 justification)
+//!
+//! Listeners are **per-node** (one `Closure` per element+event), not
+//! delegated at the root. Rationale for the alpha: listener lifecycle is
+//! then trivially correct — unmount removes exactly the closures it
+//! added (verified by a 50× mount/unmount browser test; a wrong-name
+//! removal bug here was found and fixed in Phase 3) — and handlers
+//! receive the real DOM event via `FerrumEvent` payload downcast.
+//! Delegation becomes worthwhile only if profiling shows listener-count
+//! overhead matters more than capturing/bubbling semantics we would
+//! have to define ourselves; revisit then. Consequences today:
+//! `preventDefault`/`stopPropagation` are applied from `FerrumEvent`
+//! flags after the handler returns, but there is no synthetic bubble
+//! chain to stop (each node's handler is independent). **Passive
+//! listeners are not supported yet** (no options plumbed through the
+//! `Renderer` trait); composition/IME events work as ordinary
+//! per-node listeners (`oncompositionstart`, …) with no special
+//! handling. Controlled inputs set the `value` property on update
+//! without cursor/selection preservation — known gap.
 
 use ferrum_core::hooks::EffectQueue;
 use ferrum_core::{AttrValue, FerrumEvent, VNode};
 use ferrum_reconciler::{HydrationStats, ListenerHandle, NodeType, Renderer, TreeRenderer};
+#[cfg(feature = "router")]
 use ferrum_router::History;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -107,8 +128,15 @@ impl Renderer for WebBackend {
         handler: ferrum_core::EventHandler,
     ) -> ListenerHandle {
         let closure = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
-            let fev = FerrumEvent::new(ev.type_(), Box::new(ev));
+            let fev = FerrumEvent::new(ev.type_(), Box::new(ev.clone()));
             handler(&fev);
+            // Apply FerrumEvent flags to the real DOM event (Phase 3).
+            if fev.default_prevented() {
+                ev.prevent_default();
+            }
+            if fev.propagation_stopped() {
+                ev.stop_propagation();
+            }
         });
         let function: &js_sys::Function = closure.as_ref().unchecked_ref();
         // DOM event types have no `on` prefix: `onclick` -> `click`.
@@ -125,7 +153,11 @@ impl Renderer for WebBackend {
             .expect("listener handle type");
         let (name, closure) = *boxed;
         let function: &js_sys::Function = closure.as_ref().unchecked_ref();
-        node.remove_event_listener_with_callback(&name, function)
+        // Must strip the `on` prefix exactly like add_listener does
+        // (Phase 3 leak fix: removing "onclick" left the "click"
+        // listener attached to the DOM node).
+        let event = name.strip_prefix("on").unwrap_or(&name);
+        node.remove_event_listener_with_callback(event, function)
             .ok();
         drop(closure);
     }
@@ -145,12 +177,15 @@ fn attr_to_js(value: &AttrValue) -> wasm_bindgen::JsValue {
 // ---------------------------------------------------------------------------
 
 /// Browser history backed by `history.pushState` + `popstate`.
+#[cfg(feature = "router")]
 type Subs = Rc<RefCell<Vec<Rc<dyn Fn()>>>>;
 
+#[cfg(feature = "router")]
 pub struct BrowserHistory {
     subs: Subs,
 }
 
+#[cfg(feature = "router")]
 impl BrowserHistory {
     pub fn new() -> Rc<Self> {
         let history = Rc::new(BrowserHistory {
@@ -173,6 +208,7 @@ impl BrowserHistory {
     }
 }
 
+#[cfg(feature = "router")]
 impl History for BrowserHistory {
     fn current(&self) -> String {
         web_sys::window()
@@ -225,6 +261,8 @@ pub trait FerrumEventExt {
 
 impl FerrumEventExt for FerrumEvent {
     fn prevent_default(&self) {
+        // Keep the renderer-agnostic flag in sync (inherent method).
+        FerrumEvent::prevent_default(self);
         if let Some(ev) = self.downcast::<web_sys::Event>() {
             ev.prevent_default();
         }
@@ -315,6 +353,7 @@ pub struct AppHandle {
 
 /// Inject (or update) the `<style id="ferrum-styles">` tag with the current
 /// scoped stylesheet (all `css!`/`css()` rules registered so far).
+#[cfg(feature = "styling")]
 pub fn inject_style_tag(document: &web_sys::Document) {
     let style_el = match document.get_element_by_id("ferrum-styles") {
         Some(el) => el,
@@ -332,12 +371,14 @@ pub fn inject_style_tag(document: &web_sys::Document) {
     style_el.set_text_content(Some(&ferrum_styling::stylesheet()));
 }
 
+#[cfg(feature = "styling")]
 thread_local! {
     static STYLE_VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Re-inject the style tag if new `css!` rules were registered since the
 /// last sync (cheap: only touches the DOM when the registry changed).
+#[cfg(feature = "styling")]
 fn sync_styles() {
     let v = ferrum_styling::registry_version();
     STYLE_VERSION.with(|sv| {
@@ -348,8 +389,133 @@ fn sync_styles() {
     });
 }
 
+#[cfg(not(feature = "styling"))]
+fn sync_styles() {}
+
+thread_local! {
+    static MANAGED_HEAD: RefCell<Vec<Element>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Apply `ferrum_core::head` entries to the document (title + managed
+/// meta/link tags). Called after every commit by `AppHandle`.
+/// Previously created managed tags are removed first.
+#[cfg(feature = "head")]
+fn sync_head() {
+    use ferrum_core::HeadEntry;
+    let entries = ferrum_core::head::head_entries();
+    let doc = document();
+    MANAGED_HEAD.with(|managed| {
+        let mut managed = managed.borrow_mut();
+        for el in managed.iter() {
+            if let Some(parent) = el.parent_node() {
+                let _ = parent.remove_child(el);
+            }
+        }
+        managed.clear();
+        if let Some(head) = doc.head() {
+            // Adopt-or-replace: drop pre-existing (e.g. SSR-emitted)
+            // meta/link tags with the same key so hydration does not
+            // duplicate them. Walk via first_child/next_sibling
+            // (no NodeList feature needed).
+            let existing: Vec<Element> = {
+                let mut v = Vec::new();
+                let mut cur = head.first_child();
+                while let Some(node) = cur {
+                    if let Some(el) = node.dyn_ref::<Element>() {
+                        v.push(el.clone());
+                    }
+                    cur = node.next_sibling();
+                }
+                v
+            };
+            for el in &existing {
+                let tag = el.tag_name().to_lowercase();
+                let dup = entries.iter().any(|e| match e {
+                    HeadEntry::Meta { name, property, .. } => {
+                        tag == "meta"
+                            && el
+                                .get_attribute(if *property { "property" } else { "name" })
+                                .as_deref()
+                                == Some(name.as_str())
+                    }
+                    HeadEntry::Link { rel, .. } => {
+                        tag == "link" && el.get_attribute("rel").as_deref() == Some(rel.as_str())
+                    }
+                    HeadEntry::Title(_) => false,
+                });
+                if dup {
+                    let _ = head.remove_child(el);
+                }
+            }
+            for entry in &entries {
+                match entry {
+                    HeadEntry::Title(_) => {}
+                    HeadEntry::Meta {
+                        name,
+                        content,
+                        property,
+                    } => {
+                        if let Ok(el) = doc.create_element("meta") {
+                            let attr = if *property { "property" } else { "name" };
+                            let _ = el.set_attribute(attr, name);
+                            let _ = el.set_attribute("content", content);
+                            let _ = head.append_child(&el);
+                            managed.push(el);
+                        }
+                    }
+                    HeadEntry::Link { rel, href } => {
+                        if let Ok(el) = doc.create_element("link") {
+                            let _ = el.set_attribute("rel", rel);
+                            let _ = el.set_attribute("href", href);
+                            let _ = head.append_child(&el);
+                            managed.push(el);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    if let Some(HeadEntry::Title(t)) = entries.iter().find(|e| matches!(e, HeadEntry::Title(_))) {
+        doc.set_title(t);
+    }
+}
+
+#[cfg(not(feature = "head"))]
+fn sync_head() {}
+
+/// Read hydration state embedded by the server
+/// (`<script id="ferrum-data" type="application/json">`, see
+/// `ferrum_axum::ssr_document`). Requires the `hydration-data` feature.
+/// Returns `None` when absent or undecodable (caller falls back to
+/// normal fetching).
+#[cfg(feature = "hydration-data")]
+pub fn hydration_data<T: serde::de::DeserializeOwned>() -> Option<T> {
+    let el = document().get_element_by_id("ferrum-data")?;
+    let text = el.text_content()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Install a panic hook that forwards panics to `console.error`
+/// (via `console_error_panic_hook`). Call once at app startup
+/// (e.g. top of your `#[wasm_bindgen(start)]` fn); calling again is
+/// a no-op (`set_once`).
+///
+/// Deliberately NOT called by [`AppHandle::new`]: installing global
+/// hooks as a constructor side effect breaks test harnesses
+/// (`wasm-bindgen-test` installs its own hook per test and panics
+/// with "cannot modify the panic hook from a panicking thread" when
+/// a caught boundary panic unwinds through it).
+///
+/// Note: under release `panic="abort"` the hook still runs before the
+/// abort, but error boundaries cannot catch (see ferrum-core docs).
+pub fn init_panic_hook() {
+    #[cfg(target_arch = "wasm32")]
+    console_error_panic_hook::set_once();
+}
+
 impl AppHandle {
     pub fn new(root: Element) -> Self {
+        #[cfg(feature = "styling")]
         inject_style_tag(&document());
         let app = AppHandle {
             inner: Rc::new(RefCell::new(AppInner {
@@ -378,6 +544,7 @@ impl AppHandle {
             inner.renderer.render(&vnode);
         }
         sync_styles();
+        sync_head();
         let effects = self.inner.borrow().renderer.effects().clone();
         ferrum_core::hooks::flush_effects(&effects);
     }
@@ -390,7 +557,13 @@ impl AppHandle {
             inner.render_fn = Some(Box::new(f));
             inner.renderer.hydrate(&vnode)
         };
+        if cfg!(debug_assertions) {
+            for w in &stats.warnings {
+                web_sys::console::warn_1(&wasm_bindgen::JsValue::from_str(w));
+            }
+        }
         sync_styles();
+        sync_head();
         let effects = self.inner.borrow().renderer.effects().clone();
         ferrum_core::hooks::flush_effects(&effects);
         stats
@@ -437,10 +610,92 @@ impl AppHandle {
             }
         }
         sync_styles();
+        sync_head();
         // Effects run after the commit borrow is dropped: they may re-enter
         // `rerender` (nested update) safely.
         let effects = inner.borrow().renderer.effects().clone();
         ferrum_core::hooks::flush_effects(&effects);
         inner.borrow_mut().depth -= 1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Server-function client (Phase 4)
+// ---------------------------------------------------------------------------
+//
+// Runtime for the `#[server]` macro's client stubs. See
+// `ferrum_axum::server_fn_route` for the server side and the macro docs.
+
+/// Client-side transport for `#[server]` functions.
+/// (Feature `server-fn-client`; apps using `#[server]` must enable it.)
+#[cfg(feature = "server-fn-client")]
+pub mod client {
+    use serde::de::DeserializeOwned;
+    use serde::Serialize;
+
+    /// POST `args` as JSON to `path` and decode the JSON response.
+    ///
+    /// Sends `x-ferrum-request: 1` (CSRF guard checked server-side by
+    /// `ferrum_axum::server_fn_route`) and decodes a `Result<T, E>`
+    /// wire payload. Transport failures become `Err(String)`.
+    pub async fn call_server<A, T>(path: &str, args: &A) -> Result<T, String>
+    where
+        A: Serialize,
+        T: DeserializeOwned,
+    {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (path, args);
+            panic!("ferrum server fn client stub called on a non-wasm target")
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            call_server_wasm(path, args).await
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn call_server_wasm<A, T>(path: &str, args: &A) -> Result<T, String>
+    where
+        A: Serialize,
+        T: DeserializeOwned,
+    {
+        use wasm_bindgen::JsCast;
+        use wasm_bindgen_futures::JsFuture;
+
+        let body = serde_json::to_string(args)
+            .map_err(|e| format!("server fn {path}: args encode failed: {e}"))?;
+        let headers = web_sys::Headers::new()
+            .map_err(|e| format!("server fn {path}: headers failed: {e:?}"))?;
+        headers
+            .append("Content-Type", "application/json")
+            .map_err(|e| format!("server fn {path}: header failed: {e:?}"))?;
+        headers
+            .append("x-ferrum-request", "1")
+            .map_err(|e| format!("server fn {path}: header failed: {e:?}"))?;
+        let init = web_sys::RequestInit::new();
+        init.set_method("POST");
+        init.set_headers(&headers);
+        init.set_body(&wasm_bindgen::JsValue::from_str(&body));
+        let request = web_sys::Request::new_with_str_and_init(path, &init)
+            .map_err(|e| format!("server fn {path}: request failed: {e:?}"))?;
+        let window = web_sys::window().ok_or_else(|| "server fn: no window".to_string())?;
+        let promise = window.fetch_with_request(&request);
+        let response = JsFuture::from(promise)
+            .await
+            .map_err(|e| format!("server fn {path}: fetch rejected: {e:?}"))?
+            .dyn_into::<web_sys::Response>()
+            .map_err(|_| format!("server fn {path}: bad response type"))?;
+        let text_promise = response
+            .text()
+            .map_err(|e| format!("server fn {path}: text() failed: {e:?}"))?;
+        let text_js = JsFuture::from(text_promise)
+            .await
+            .map_err(|e| format!("server fn {path}: body read failed: {e:?}"))?;
+        let text = text_js
+            .as_string()
+            .ok_or_else(|| format!("server fn {path}: body not text"))?;
+        serde_json::from_str(&text)
+            .map_err(|e| format!("server fn {path}: response decode failed: {e}"))
     }
 }

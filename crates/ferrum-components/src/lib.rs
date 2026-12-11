@@ -23,6 +23,13 @@ use ferrum_core::{component, rsx, use_id, EventHandler, VNode};
 use ferrum_styling::{css, theme_context, Theme};
 
 // ---------------------------------------------------------------------------
+// Headless UI core (focus scope, roving tabindex, portal host)
+// ---------------------------------------------------------------------------
+
+pub mod ui_core;
+pub use ui_core::{FocusScope, PortalHost, RovingTabIndex};
+
+// ---------------------------------------------------------------------------
 // Catalog
 // ---------------------------------------------------------------------------
 

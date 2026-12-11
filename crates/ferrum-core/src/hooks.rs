@@ -268,6 +268,18 @@ pub fn current_re_render() -> Rc<dyn Fn()> {
 
 /// Run all queued effects (after DOM commit). Effects that set state trigger
 /// a nested re-render through the host's `re_render`.
+///
+/// Ordering guarantees (tested):
+/// - Effects run in the order they were queued during the render pass
+///   (depth-first render order) — parents before children, in hook order
+///   within a component.
+/// - An effect's previous cleanup runs immediately before its next run.
+/// - Deps (`Some(&[..])`) are hashed with `DefaultHasher`; an effect
+///   re-runs only when the hash sequence changes. `None` deps = every render.
+/// - On unmount, cleanups run in reverse hook order within an instance;
+///   a parent component's cleanups run before its children's (the
+///   reconciler unmounts parent instances first) — note this differs
+///   from React's child-first order and is pinned by tests.
 pub fn flush_effects(effects: &EffectQueue) {
     let jobs: Vec<EffectJob> = effects.borrow_mut().drain(..).collect();
     for mut job in jobs {
@@ -649,6 +661,157 @@ pub fn pop_provider() {
     PROVIDERS.with(|p| {
         p.borrow_mut().pop();
     });
+}
+
+// ---------------------------------------------------------------------------
+// Error boundaries & suspense (Phase 3)
+// ---------------------------------------------------------------------------
+//
+// Renderers push a frame while mounting/updating a boundary subtree.
+// Component renders are wrapped in `catch_unwind_render`; on panic the
+// *innermost* error frame records the message (`record_render_error`)
+// and the component renders `Empty` — the boundary renderer then swaps
+// the subtree for its fallback. With no enclosing boundary the panic
+// propagates unchanged (resume via re-panic by the caller).
+//
+// IMPORTANT (panic strategy): catching requires `panic="unwind"`
+// *and* a std built for unwinding. The workspace release profile
+// uses `panic="abort"` for size, under which a panic aborts the app
+// and boundaries cannot catch. On wasm32-unknown-unknown the std is
+// abort-only unless exception handling is enabled
+// (`-C target-feature=+exception-handling` / build-std), so browser
+// panics trap regardless of profile — boundaries there only catch
+// *recorded* errors (see `record_render_error`). Native (non-wasm)
+// unwind builds catch real panics, as tested in ferrum-testing.
+
+/// Shared state for one mounted error boundary.
+#[derive(Debug)]
+pub struct BoundaryFrame {
+    /// First caught error message, if any.
+    pub error: RefCell<Option<String>>,
+}
+
+impl BoundaryFrame {
+    pub fn new() -> Self {
+        BoundaryFrame {
+            error: RefCell::new(None),
+        }
+    }
+}
+
+impl Default for BoundaryFrame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Shared state for one mounted suspense boundary.
+#[derive(Debug)]
+pub struct SuspenseFrame {
+    /// Set when a descendant calls [`suspend`] during this render pass.
+    pub suspended: Cell<bool>,
+}
+
+impl SuspenseFrame {
+    pub fn new() -> Self {
+        SuspenseFrame {
+            suspended: Cell::new(false),
+        }
+    }
+}
+
+impl Default for SuspenseFrame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+thread_local! {
+    static ERROR_BOUNDARIES: RefCell<Vec<Rc<BoundaryFrame>>> = const { RefCell::new(Vec::new()) };
+    static SUSPENSE_BOUNDARIES: RefCell<Vec<Rc<SuspenseFrame>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Push an error-boundary frame (renderers, while traversing a boundary).
+pub fn push_error_boundary(frame: Rc<BoundaryFrame>) {
+    ERROR_BOUNDARIES.with(|s| s.borrow_mut().push(frame));
+}
+
+/// Pop the innermost error-boundary frame.
+pub fn pop_error_boundary() {
+    ERROR_BOUNDARIES.with(|s| {
+        s.borrow_mut().pop();
+    });
+}
+
+/// Push a suspense frame (renderers, while traversing a boundary).
+pub fn push_suspense_boundary(frame: Rc<SuspenseFrame>) {
+    SUSPENSE_BOUNDARIES.with(|s| s.borrow_mut().push(frame));
+}
+
+/// Pop the innermost suspense frame.
+pub fn pop_suspense_boundary() {
+    SUSPENSE_BOUNDARIES.with(|s| {
+        s.borrow_mut().pop();
+    });
+}
+
+/// Record a render error in the innermost boundary, if any.
+/// Returns `true` when a boundary caught it (caller should render
+/// `Empty` for the failed component); `false` means no boundary —
+/// the caller must re-panic.
+pub fn record_render_error(message: String) -> bool {
+    ERROR_BOUNDARIES.with(|s| {
+        let stack = s.borrow();
+        match stack.last() {
+            Some(frame) => {
+                let mut slot = frame.error.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(message);
+                }
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+/// Mark the innermost suspense boundary as suspended. No-op without
+/// one (the caller typically still renders its own fallback branch).
+pub fn suspend() {
+    SUSPENSE_BOUNDARIES.with(|s| {
+        if let Some(frame) = s.borrow().last() {
+            frame.suspended.set(true);
+        }
+    });
+}
+
+/// Best-effort message from a panic payload (`&str`/`String`).
+pub fn panic_message(payload: &(dyn Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        s.to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic (non-string payload)".to_string()
+    }
+}
+
+/// Run a component render, catching panics. On panic: records into the
+/// innermost error boundary and returns `Err(message)` (already
+/// recorded); if there is no boundary, re-panics with the original
+/// payload so behaviour is unchanged for boundary-less apps.
+pub fn catch_unwind_render<R>(f: impl FnOnce() -> R) -> Result<R, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => Ok(v),
+        Err(payload) => {
+            let message = panic_message(&*payload);
+            if record_render_error(message.clone()) {
+                Err(message)
+            } else {
+                std::panic::resume_unwind(payload)
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

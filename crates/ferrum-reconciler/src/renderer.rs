@@ -7,7 +7,7 @@
 //! diffing, component instances, hooks, effects, and context behave
 //! identically everywhere.
 
-use ferrum_core::hooks::{render_with, EffectQueue, Instance};
+use ferrum_core::hooks::{EffectQueue, Instance};
 use ferrum_core::{AttrValue, EventHandler, Key, VNode};
 use std::any::Any;
 use std::rc::Rc;
@@ -62,13 +62,17 @@ pub trait Renderer {
 }
 
 /// Hydration counters (server HTML → live DOM attach + mismatch recovery).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct HydrationStats {
     pub matched: usize,
     pub text_fixed: usize,
     pub tag_replaced: usize,
     pub children_appended: usize,
     pub children_removed: usize,
+    /// Human-readable mismatch descriptions (tag/text replaced, subtree
+    /// swapped for client fallback). Web hosts surface these via
+    /// `console.warn` in debug builds; tests assert on them.
+    pub warnings: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -87,14 +91,39 @@ enum MountedNode<N: Clone> {
     },
     Fragment(Vec<MountedNode<N>>),
     Provider(Vec<MountedNode<N>>),
+    ErrorBoundary {
+        frame: Rc<ferrum_core::hooks::BoundaryFrame>,
+        state: BoundaryState<N>,
+    },
+    Suspense {
+        frame: Rc<ferrum_core::hooks::SuspenseFrame>,
+        state: SuspenseState<N>,
+    },
     Empty,
+}
+
+enum BoundaryState<N: Clone> {
+    Normal(Vec<MountedNode<N>>),
+    Fallback(Box<MountedNode<N>>),
+}
+
+enum SuspenseState<N: Clone> {
+    Normal(Vec<MountedNode<N>>),
+    /// Fallback is mounted; suspended children are kept alive (instances,
+    /// hooks, subscriptions intact) with their DOM nodes detached, so a
+    /// query completing later can re-render them in place. This mirrors
+    /// React Suspense preserving suspended-tree state.
+    Fallback {
+        fallback: Box<MountedNode<N>>,
+        detached: Vec<MountedNode<N>>,
+    },
 }
 
 struct MountedElement<N: Clone> {
     node: N,
     tag: String,
     attrs: Vec<(String, AttrValue)>,
-    listeners: Vec<(String, ListenerHandle)>,
+    listeners: Vec<(String, EventHandler, ListenerHandle)>,
     children: Vec<MountedNode<N>>,
     key: Option<Key>,
 }
@@ -191,6 +220,218 @@ impl<B: Renderer> TreeRenderer<B> {
         }
     }
 
+    /// Render a component, catching panics into the innermost error
+    /// boundary (see ferrum_core::hooks::catch_unwind_render). Without
+    /// a boundary the panic propagates (unchanged legacy behaviour).
+    fn render_component(
+        &self,
+        instance: &Rc<Instance>,
+        props: &Rc<dyn ferrum_core::ComponentProps>,
+    ) -> VNode {
+        match ferrum_core::hooks::catch_unwind_render(|| {
+            ferrum_core::hooks::render_with(
+                instance,
+                self.re_render.clone(),
+                self.effects.clone(),
+                || props.render(),
+            )
+        }) {
+            Ok(v) => v,
+            Err(msg) => {
+                crate::devtools::report_error(instance.id, instance.name, &msg);
+                VNode::Empty
+            }
+        }
+    }
+
+    /// Remove a mounted node's top-level DOM nodes from `parent`
+    /// WITHOUT unmounting (no cleanups, instances/hooks survive).
+    /// Used by Suspense to hide a suspended subtree.
+    fn detach_dom(&self, m: &MountedNode<B::Node>, parent: &B::Node) {
+        for node in m.flat() {
+            self.backend.remove_child(parent, &node);
+        }
+    }
+
+    fn mount_error_boundary(
+        &self,
+        parent: &B::Node,
+        node: &ferrum_core::ErrorBoundaryNode,
+    ) -> MountedNode<B::Node> {
+        let frame = Rc::new(ferrum_core::hooks::BoundaryFrame::new());
+        ferrum_core::hooks::push_error_boundary(frame.clone());
+        let mut mounted: Vec<MountedNode<B::Node>> = node
+            .children
+            .iter()
+            .map(|c| self.mount(c, parent))
+            .collect();
+        ferrum_core::hooks::pop_error_boundary();
+        let caught = frame.error.borrow_mut().take();
+        if let Some(msg) = caught {
+            if let Some(on_error) = &node.on_error {
+                on_error(&msg);
+            }
+            for m in mounted.iter_mut() {
+                self.unmount_node(m, parent);
+            }
+            let fb = (node.fallback)(&msg);
+            MountedNode::ErrorBoundary {
+                frame,
+                state: BoundaryState::Fallback(Box::new(self.mount(&fb, parent))),
+            }
+        } else {
+            MountedNode::ErrorBoundary {
+                frame,
+                state: BoundaryState::Normal(mounted),
+            }
+        }
+    }
+
+    fn mount_suspense(
+        &self,
+        parent: &B::Node,
+        node: &ferrum_core::SuspenseNode,
+    ) -> MountedNode<B::Node> {
+        let frame = Rc::new(ferrum_core::hooks::SuspenseFrame::new());
+        ferrum_core::hooks::push_suspense_boundary(frame.clone());
+        let mounted: Vec<MountedNode<B::Node>> = node
+            .children
+            .iter()
+            .map(|c| self.mount(c, parent))
+            .collect();
+        ferrum_core::hooks::pop_suspense_boundary();
+        if frame.suspended.get() {
+            frame.suspended.set(false);
+            for m in mounted.iter() {
+                self.detach_dom(m, parent);
+            }
+            MountedNode::Suspense {
+                frame,
+                state: SuspenseState::Fallback {
+                    fallback: Box::new(self.mount(&node.fallback, parent)),
+                    detached: mounted,
+                },
+            }
+        } else {
+            MountedNode::Suspense {
+                frame,
+                state: SuspenseState::Normal(mounted),
+            }
+        }
+    }
+
+    fn update_error_boundary(
+        &self,
+        parent: &B::Node,
+        frame: &Rc<ferrum_core::hooks::BoundaryFrame>,
+        state: &mut BoundaryState<B::Node>,
+        new: &ferrum_core::ErrorBoundaryNode,
+    ) {
+        match state {
+            BoundaryState::Normal(children) => {
+                ferrum_core::hooks::push_error_boundary(frame.clone());
+                self.update_children(parent, children, &new.children);
+                ferrum_core::hooks::pop_error_boundary();
+                let caught = frame.error.borrow_mut().take();
+                if let Some(msg) = caught {
+                    if let Some(on_error) = &new.on_error {
+                        on_error(&msg);
+                    }
+                    for m in children.iter_mut() {
+                        self.unmount_node(m, parent);
+                    }
+                    children.clear();
+                    let fb = (new.fallback)(&msg);
+                    *state = BoundaryState::Fallback(Box::new(self.mount(&fb, parent)));
+                }
+            }
+            BoundaryState::Fallback(old_fb) => {
+                // Retry on every update that reaches the boundary (the
+                // parent re-rendered): drop fallback, remount children.
+                self.unmount_node(old_fb, parent);
+                ferrum_core::hooks::push_error_boundary(frame.clone());
+                let mut mounted: Vec<MountedNode<B::Node>> =
+                    new.children.iter().map(|c| self.mount(c, parent)).collect();
+                ferrum_core::hooks::pop_error_boundary();
+                let caught = frame.error.borrow_mut().take();
+                if let Some(msg) = caught {
+                    if let Some(on_error) = &new.on_error {
+                        on_error(&msg);
+                    }
+                    for m in mounted.iter_mut() {
+                        self.unmount_node(m, parent);
+                    }
+                    let fb = (new.fallback)(&msg);
+                    *state = BoundaryState::Fallback(Box::new(self.mount(&fb, parent)));
+                } else {
+                    *state = BoundaryState::Normal(mounted);
+                }
+            }
+        }
+    }
+
+    fn update_suspense(
+        &self,
+        parent: &B::Node,
+        frame: &Rc<ferrum_core::hooks::SuspenseFrame>,
+        state: &mut SuspenseState<B::Node>,
+        new: &ferrum_core::SuspenseNode,
+    ) {
+        // Take ownership so we can rebuild state without borrow conflicts.
+        let old = std::mem::replace(state, SuspenseState::Normal(Vec::new()));
+        match old {
+            SuspenseState::Normal(mut children) => {
+                frame.suspended.set(false);
+                ferrum_core::hooks::push_suspense_boundary(frame.clone());
+                self.update_children(parent, &mut children, &new.children);
+                ferrum_core::hooks::pop_suspense_boundary();
+                if frame.suspended.get() {
+                    frame.suspended.set(false);
+                    for m in children.iter() {
+                        self.detach_dom(m, parent);
+                    }
+                    *state = SuspenseState::Fallback {
+                        fallback: Box::new(self.mount(&new.fallback, parent)),
+                        detached: children,
+                    };
+                } else {
+                    *state = SuspenseState::Normal(children);
+                }
+            }
+            SuspenseState::Fallback {
+                mut fallback,
+                mut detached,
+            } => {
+                self.unmount_node(&mut fallback, parent);
+                frame.suspended.set(false);
+                // Re-attach detached DOM in order (appended at parent
+                // end; enclosing reorder pass fixes sibling order),
+                // then update in place: instances/hooks/subscriptions
+                // (e.g. use_query watchers) survive suspension.
+                for m in detached.iter() {
+                    for node in m.flat() {
+                        self.backend.append_child(parent, &node);
+                    }
+                }
+                ferrum_core::hooks::push_suspense_boundary(frame.clone());
+                self.update_children(parent, &mut detached, &new.children);
+                ferrum_core::hooks::pop_suspense_boundary();
+                if frame.suspended.get() {
+                    frame.suspended.set(false);
+                    for m in detached.iter() {
+                        self.detach_dom(m, parent);
+                    }
+                    *state = SuspenseState::Fallback {
+                        fallback: Box::new(self.mount(&new.fallback, parent)),
+                        detached,
+                    };
+                } else {
+                    *state = SuspenseState::Normal(detached);
+                }
+            }
+        }
+    }
+
     // -- mount ---------------------------------------------------------------
 
     fn mount(&self, vnode: &VNode, parent: &B::Node) -> MountedNode<B::Node> {
@@ -211,7 +452,7 @@ impl<B: Renderer> TreeRenderer<B> {
                 }
                 for (name, handler) in &e.listeners {
                     let handle = self.backend.add_listener(&m.node, name, handler.clone());
-                    m.listeners.push((name.clone(), handle));
+                    m.listeners.push((name.clone(), handler.clone(), handle));
                 }
                 for child in &e.children {
                     let mounted = self.mount(child, &m.node.clone());
@@ -232,12 +473,7 @@ impl<B: Renderer> TreeRenderer<B> {
                 let instance = Instance::new(c.name);
                 let comp_parent = self.component_stack.borrow().last().copied();
                 self.component_stack.borrow_mut().push(instance.id);
-                let rendered_vnode = render_with(
-                    &instance,
-                    self.re_render.clone(),
-                    self.effects.clone(),
-                    || c.props.render(),
-                );
+                let rendered_vnode = self.render_component(&instance, &c.props);
                 let rendered = self.mount(&rendered_vnode, parent);
                 self.component_stack.borrow_mut().pop();
                 crate::devtools::report_mount(
@@ -267,6 +503,8 @@ impl<B: Renderer> TreeRenderer<B> {
                 ferrum_core::hooks::pop_provider();
                 MountedNode::Provider(mounted)
             }
+            VNode::ErrorBoundary(b) => self.mount_error_boundary(parent, b),
+            VNode::Suspense(b) => self.mount_suspense(parent, b),
             VNode::Empty => MountedNode::Empty,
         }
     }
@@ -291,12 +529,7 @@ impl<B: Renderer> TreeRenderer<B> {
                 if instance.name == nc.name =>
             {
                 self.component_stack.borrow_mut().push(instance.id);
-                let r = render_with(
-                    instance,
-                    self.re_render.clone(),
-                    self.effects.clone(),
-                    || nc.props.render(),
-                );
+                let r = self.render_component(instance, &nc.props);
                 self.update(parent, rendered, &r);
                 self.component_stack.borrow_mut().pop();
                 crate::devtools::report_render(instance.id, instance.name, &instance.hook_infos());
@@ -308,6 +541,12 @@ impl<B: Renderer> TreeRenderer<B> {
                 ferrum_core::hooks::push_provider(nc.ctx_id, nc.value.clone());
                 self.update_children(parent, oc, &nc.children);
                 ferrum_core::hooks::pop_provider();
+            }
+            (MountedNode::ErrorBoundary { frame, state }, VNode::ErrorBoundary(ne)) => {
+                self.update_error_boundary(parent, frame, state, ne);
+            }
+            (MountedNode::Suspense { frame, state }, VNode::Suspense(ne)) => {
+                self.update_suspense(parent, frame, state, ne);
             }
             _ => {
                 // Type/name changed: replace wholesale.
@@ -393,6 +632,10 @@ impl<B: Renderer> TreeRenderer<B> {
                             let fresh = self.backend.create_element(&e.tag);
                             self.backend.replace_child(parent, &old, &fresh);
                             stats.tag_replaced += 1;
+                            stats.warnings.push(format!(
+                                "hydration: tag mismatch, expected <{}>, replaced subtree with client render",
+                                e.tag
+                            ));
                             (fresh, false)
                         }
                     }
@@ -423,7 +666,9 @@ impl<B: Renderer> TreeRenderer<B> {
                     let handle = self
                         .backend
                         .add_listener(&mounted.node, name, handler.clone());
-                    mounted.listeners.push((name.clone(), handle));
+                    mounted
+                        .listeners
+                        .push((name.clone(), handler.clone(), handle));
                 }
 
                 let mut child_cursor = self.backend.first_child(&node);
@@ -446,6 +691,9 @@ impl<B: Renderer> TreeRenderer<B> {
                             if old_text != text {
                                 self.backend.set_text(&old, text);
                                 stats.text_fixed += 1;
+                                stats.warnings.push(format!(
+                                    "hydration: text mismatch, expected {text:?}, fixed in place"
+                                ));
                             } else {
                                 stats.matched += 1;
                             }
@@ -475,12 +723,7 @@ impl<B: Renderer> TreeRenderer<B> {
                 let instance = Instance::new(c.name);
                 let comp_parent = self.component_stack.borrow().last().copied();
                 self.component_stack.borrow_mut().push(instance.id);
-                let rendered_vnode = render_with(
-                    &instance,
-                    self.re_render.clone(),
-                    self.effects.clone(),
-                    || c.props.render(),
-                );
+                let rendered_vnode = self.render_component(&instance, &c.props);
                 let rendered = self.hydrate_vnode(parent, cursor, &rendered_vnode, stats);
                 self.component_stack.borrow_mut().pop();
                 crate::devtools::report_mount(
@@ -510,6 +753,71 @@ impl<B: Renderer> TreeRenderer<B> {
                 ferrum_core::hooks::pop_provider();
                 MountedNode::Provider(mounted)
             }
+            VNode::ErrorBoundary(b) => {
+                let frame = Rc::new(ferrum_core::hooks::BoundaryFrame::new());
+                ferrum_core::hooks::push_error_boundary(frame.clone());
+                let mut mounted: Vec<MountedNode<B::Node>> = Vec::new();
+                for child in &b.children {
+                    mounted.push(self.hydrate_vnode(parent, cursor, child, stats));
+                }
+                ferrum_core::hooks::pop_error_boundary();
+                let caught = frame.error.borrow_mut().take();
+                if let Some(msg) = caught {
+                    stats
+                        .warnings
+                        .push(format!("hydration: error boundary caught: {msg}"));
+                    if let Some(on_error) = &b.on_error {
+                        on_error(&msg);
+                    }
+                    for m in mounted.iter_mut() {
+                        self.unmount_node(m, parent);
+                    }
+                    // NOTE: fallback is client-mounted (appended). If
+                    // siblings follow this boundary, fallback position
+                    // may differ from server order — documented alpha
+                    // limitation of boundary+hydration.
+                    let fb = (b.fallback)(&msg);
+                    MountedNode::ErrorBoundary {
+                        frame,
+                        state: BoundaryState::Fallback(Box::new(self.mount(&fb, parent))),
+                    }
+                } else {
+                    MountedNode::ErrorBoundary {
+                        frame,
+                        state: BoundaryState::Normal(mounted),
+                    }
+                }
+            }
+            VNode::Suspense(b) => {
+                let frame = Rc::new(ferrum_core::hooks::SuspenseFrame::new());
+                ferrum_core::hooks::push_suspense_boundary(frame.clone());
+                let mut mounted: Vec<MountedNode<B::Node>> = Vec::new();
+                for child in &b.children {
+                    mounted.push(self.hydrate_vnode(parent, cursor, child, stats));
+                }
+                ferrum_core::hooks::pop_suspense_boundary();
+                if frame.suspended.get() {
+                    frame.suspended.set(false);
+                    stats.warnings.push(
+                        "hydration: suspense boundary suspended; showing fallback".to_string(),
+                    );
+                    for m in mounted.iter() {
+                        self.detach_dom(m, parent);
+                    }
+                    MountedNode::Suspense {
+                        frame,
+                        state: SuspenseState::Fallback {
+                            fallback: Box::new(self.mount(&b.fallback, parent)),
+                            detached: mounted,
+                        },
+                    }
+                } else {
+                    MountedNode::Suspense {
+                        frame,
+                        state: SuspenseState::Normal(mounted),
+                    }
+                }
+            }
             VNode::Empty => MountedNode::Empty,
         }
     }
@@ -523,7 +831,7 @@ impl<B: Renderer> TreeRenderer<B> {
                 for child in &mut me.children {
                     self.unmount_node(child, &node);
                 }
-                for (_, handle) in me.listeners.drain(..) {
+                for (_, _, handle) in me.listeners.drain(..) {
                     self.backend.remove_listener(&me.node, handle);
                 }
                 self.backend.remove_child(parent, &me.node);
@@ -541,6 +849,27 @@ impl<B: Renderer> TreeRenderer<B> {
                     self.unmount_node(child, parent);
                 }
             }
+            MountedNode::ErrorBoundary { state, .. } => match state {
+                BoundaryState::Normal(children) => {
+                    for child in children.iter_mut() {
+                        self.unmount_node(child, parent);
+                    }
+                }
+                BoundaryState::Fallback(fb) => self.unmount_node(fb, parent),
+            },
+            MountedNode::Suspense { state, .. } => match state {
+                SuspenseState::Normal(children) => {
+                    for child in children.iter_mut() {
+                        self.unmount_node(child, parent);
+                    }
+                }
+                SuspenseState::Fallback { fallback, detached } => {
+                    self.unmount_node(fallback, parent);
+                    for child in detached.iter_mut() {
+                        self.unmount_node(child, parent);
+                    }
+                }
+            },
             MountedNode::Empty => {}
         }
     }
@@ -586,15 +915,32 @@ fn update_listeners<B: Renderer>(
     oe: &mut MountedElement<B::Node>,
     ne: &ferrum_core::VElement,
 ) {
-    // Remove all old listeners, add all new (simple + correct; root
-    // delegation is future work).
-    for (name, handle) in oe.listeners.drain(..) {
-        let _ = name;
-        b.remove_listener(&oe.node, handle);
+    // Diff by (event name, handler Rc identity): stable handlers (from
+    // `use_callback` or cloned setters) keep their DOM listener across
+    // renders instead of remove+add churn. Per-node listeners (not
+    // delegation) — see ferrum-web docs for the justification.
+    let mut kept: Vec<(String, EventHandler, ListenerHandle)> = Vec::new();
+    for (name, handler, handle) in oe.listeners.drain(..) {
+        let still_present = ne
+            .listeners
+            .iter()
+            .any(|(n, h)| *n == name && Rc::ptr_eq(h, &handler));
+        if still_present {
+            kept.push((name, handler, handle));
+        } else {
+            b.remove_listener(&oe.node, handle);
+        }
     }
+    oe.listeners = kept;
     for (name, handler) in &ne.listeners {
-        let handle = b.add_listener(&oe.node, name, handler.clone());
-        oe.listeners.push((name.clone(), handle));
+        let exists = oe
+            .listeners
+            .iter()
+            .any(|(n, h, _)| *n == *name && Rc::ptr_eq(h, handler));
+        if !exists {
+            let handle = b.add_listener(&oe.node, name, handler.clone());
+            oe.listeners.push((name.clone(), handler.clone(), handle));
+        }
     }
 }
 
@@ -609,6 +955,23 @@ fn flatten_nodes<N: Clone>(m: &MountedNode<N>, out: &mut Vec<N>) {
                 flatten_nodes(c, out);
             }
         }
+        MountedNode::ErrorBoundary { state, .. } => match state {
+            BoundaryState::Normal(children) => {
+                for c in children {
+                    flatten_nodes(c, out);
+                }
+            }
+            BoundaryState::Fallback(fb) => flatten_nodes(fb, out),
+        },
+        MountedNode::Suspense { state, .. } => match state {
+            SuspenseState::Normal(children) => {
+                for c in children {
+                    flatten_nodes(c, out);
+                }
+            }
+            // Detached (suspended) children contribute no DOM nodes.
+            SuspenseState::Fallback { fallback, .. } => flatten_nodes(fallback, out),
+        },
         MountedNode::Empty => {}
     }
 }

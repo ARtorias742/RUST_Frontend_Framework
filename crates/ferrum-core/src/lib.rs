@@ -12,20 +12,30 @@
 
 mod debug;
 mod event;
+pub mod head;
 pub mod hooks;
 mod key;
 mod vnode;
 
 pub use debug::render_debug;
 pub use event::{EventHandler, FerrumEvent};
+pub use head::{
+    clear_head, current_title, head_entries, push_link, push_meta, set_title, HeadEntry, LinkTag,
+    MetaTag, Title,
+};
 pub use hooks::{
-    current_re_render, flush_effects, render_isolated, render_with, set_hook_observer,
-    use_callback, use_context, use_custom_rc, use_effect, use_effect_every, use_id, use_memo,
-    use_reducer, use_ref, use_state, Context, EffectCleanup, EffectJob, EffectQueue, HookEvent,
-    HookInfo, HookObserver, Instance, ReducerDispatch, StateSetter,
+    catch_unwind_render, current_re_render, flush_effects, panic_message, pop_error_boundary,
+    pop_suspense_boundary, push_error_boundary, push_suspense_boundary, record_render_error,
+    render_isolated, render_with, set_hook_observer, suspend, use_callback, use_context,
+    use_custom_rc, use_effect, use_effect_every, use_id, use_memo, use_reducer, use_ref, use_state,
+    BoundaryFrame, Context, EffectCleanup, EffectJob, EffectQueue, HookEvent, HookInfo,
+    HookObserver, Instance, ReducerDispatch, StateSetter, SuspenseFrame,
 };
 pub use key::Key;
-pub use vnode::{AttrValue, ComponentProps, ProviderNode, VComponent, VElement, VNode};
+pub use vnode::{
+    AttrValue, ComponentProps, ErrorBoundaryNode, ErrorFallback, ErrorHandler, ProviderNode,
+    SuspenseNode, VComponent, VElement, VNode,
+};
 
 // Re-export the proc macros so users only need to depend on `ferrum-core`.
-pub use ferrum_macro::{component, rsx};
+pub use ferrum_macro::{component, rsx, server};

@@ -1,5 +1,10 @@
-# Docs are not committed (roadmap + dev logs)
-/docs/
+# Docs are not committed (roadmap + dev logs) — except the Phase 0/1
+# decision records, which are deliverables and must be tracked.
+/docs/*
+!/docs/AUDIT.md
+!/docs/STRATEGY.md
+!/docs/SIGNALS_BENCHMARK.md
+!/docs/DEPLOYMENT.md
 /RUST_FRONTEND_ROADMAP.md
 
 # Fuzzing

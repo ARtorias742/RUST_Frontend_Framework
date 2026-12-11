@@ -1,0 +1,19 @@
+[package]
+name = "example-signals-counter-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Deliberately NOT depending on ferrum-core / ferrum-web / ferrum-reconciler:
+# this example measures the floor of a signals-only Ferrum app (Phase 1
+# bundle comparison, docs/SIGNALS_BENCHMARK.md). DOM is updated directly
+# by an effect — no vdom, no reconciler, no hooks runtime.
+[dependencies]
+ferrum-signals = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true }

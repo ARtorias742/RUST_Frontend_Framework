@@ -1,0 +1,9 @@
+# Bound Cargo's parallelism so builds on small machines (2 vCPU
+# Codespaces/devcontainers) don't saturate 100% CPU and starve the
+# editor. Override per-invocation when you want full speed:
+#   cargo build -j 0            # 0 = all cores
+#   CARGO_BUILD_JOBS=4 cargo build
+# CI passes an explicit -j, so this does not slow CI runners.
+# See CONTRIBUTING.md > "Limiting CPU during builds".
+[build]
+jobs = 2

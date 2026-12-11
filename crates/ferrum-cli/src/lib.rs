@@ -8,6 +8,8 @@
 //!   (`cargo build --target wasm32-unknown-unknown`) and a `reload` event
 //!   with the measured rebuild time.
 
+pub mod registry;
 pub mod server;
 
+pub use registry::{Change, Deprecation, Registry, TemplateEntry, TemplateRegistry, Version};
 pub use server::{start, start_with_build, DevServerHandle};

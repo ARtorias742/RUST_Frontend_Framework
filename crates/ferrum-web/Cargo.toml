@@ -14,12 +14,29 @@ exclude.workspace = true
 [dependencies]
 ferrum-core = { workspace = true }
 ferrum-reconciler = { workspace = true }
-ferrum-router = { workspace = true }
-ferrum-styling = { workspace = true }
+# Opt-in (Phase 2): a minimal hello-world must pay only for core+web.
+# Enable `router` for BrowserHistory, `styling` for auto-injection of
+# ferrum-styling's scoped stylesheet into <style id="ferrum-styles">.
+ferrum-router = { workspace = true, optional = true }
+ferrum-styling = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true }
+console_error_panic_hook = "0.1"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
 web-sys = { workspace = true }
 js-sys = { workspace = true }
 
 [dev-dependencies]
 wasm-bindgen-test = { workspace = true }
 ferrum-components = { workspace = true }
+[features]
+default = []
+router = ["dep:ferrum-router"]
+styling = ["dep:ferrum-styling"]
+# Read serialized hydration state from <script id="ferrum-data">.
+hydration-data = ["dep:serde", "dep:serde_json"]
+# Apply ferrum_core::head entries to the document after each commit.
+head = []
+# #[server] client transport (ferrum_web::client::call_server).
+server-fn-client = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen-futures"]

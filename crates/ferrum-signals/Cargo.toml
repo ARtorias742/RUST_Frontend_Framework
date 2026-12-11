@@ -1,0 +1,20 @@
+[package]
+name = "ferrum-signals"
+description = "Fine-grained reactivity for Ferrum: signals, memos, effects — no vdom, no hook rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+exclude.workspace = true
+
+[lib]
+name = "ferrum_signals"
+
+# Intentionally dependency-free: this crate is the size/perf prototype for
+# the signals differentiator (see docs/SIGNALS_BENCHMARK.md). Rendering
+# integration lives in examples / ferrum-web, not here.
+[dependencies]

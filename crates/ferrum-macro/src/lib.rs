@@ -563,6 +563,55 @@ fn parse_component_with_group(
             Stop::Eof,
         )?);
     }
+    // Reserved boundary names (Phase 3): `ErrorBoundary { fallback: ..,
+    // on_error: .. } { children }` and `Suspense { fallback: .. } { children }`
+    // emit boundary nodes directly instead of component props.
+    if name == "ErrorBoundary" || name == "Suspense" {
+        let mut fallback: Option<TS2> = None;
+        let mut on_error: Option<TS2> = None;
+        for (pname, value) in &body.attrs {
+            match pname.as_str() {
+                "fallback" => fallback = Some(value.clone()),
+                "on_error" => on_error = Some(value.clone()),
+                other => {
+                    return Err(syn::Error::new(
+                        proc_macro2::Span::call_site(),
+                        format!(
+                            "`{name}` accepts `fallback`{} props, got `{other}`",
+                            if name == "ErrorBoundary" {
+                                "/`on_error`"
+                            } else {
+                                ""
+                            }
+                        ),
+                    ))
+                }
+            }
+        }
+        let fallback = fallback.ok_or_else(|| {
+            syn::Error::new(
+                proc_macro2::Span::call_site(),
+                format!("`{name}` requires a `fallback:` prop"),
+            )
+        })?;
+        return Ok(if name == "ErrorBoundary" {
+            let on_error = match on_error {
+                Some(v) => quote! { Some(::std::rc::Rc::new(#v)) },
+                None => quote! { None },
+            };
+            quote! {{
+                ::ferrum_core::VNode::error_boundary_with(
+                    ::std::rc::Rc::new(#fallback),
+                    #on_error,
+                    vec![#(#children),*],
+                )
+            }}
+        } else {
+            quote! {{
+                ::ferrum_core::VNode::suspense((#fallback), vec![#(#children),*])
+            }}
+        });
+    }
     let key = match body.key {
         Some(v) => quote! { Some((#v).into()) },
         None => quote! { None },
@@ -771,4 +820,177 @@ fn interpolate_fmt(lit: &syn::LitStr) -> syn::Result<TS2> {
         return Ok(quote! { #lit });
     }
     Ok(quote! { format!(#fmt, #(#args),*) })
+}
+
+// ---------------------------------------------------------------------------
+// #[server]
+// ---------------------------------------------------------------------------
+
+/// Turn an `async fn` into a type-safe RPC server function (Phase 4).
+///
+/// ```ignore
+/// #[server]
+/// pub async fn login(username: String, password: String)
+///     -> Result<Session, LoginError> { /* server-only body */ }
+/// ```
+///
+/// Generates:
+/// - a client stub with the same signature (wasm target: POSTs JSON args
+///   to `/api/<fnname>` via `ferrum_web::client::call_server`; transport
+///   failure panics with context — map user errors via `Result<T, E>`),
+/// - `<name>_server`: the original body, `#[cfg(not(target_arch = "wasm32"))]`,
+/// - `<name>_handler`: an Axum handler decoding the args struct,
+/// - `<name>_route() -> (&'static str, MethodRouter)` for mounting in a
+///   `ferrum_axum` router (CSRF header check included),
+/// - a `<Name>Args` serde struct (requires `serde` with derive in the
+///   user crate).
+///
+/// The return type must be `Result<T, E>`; arg/return types must be
+/// `Serialize + DeserializeOwned`. Server bodies must not be called on
+/// the client (they are cfg'd out of wasm builds).
+#[proc_macro_attribute]
+pub fn server(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as ItemFn);
+    expand_server(item)
+        .unwrap_or_else(|e| e.to_compile_error())
+        .into()
+}
+
+fn expand_server(item: ItemFn) -> syn::Result<TS2> {
+    let ItemFn {
+        attrs,
+        vis,
+        sig,
+        block,
+    } = &item;
+    if sig.asyncness.is_none() {
+        return Err(syn::Error::new_spanned(
+            sig.fn_token,
+            "#[server] requires an async fn",
+        ));
+    }
+    if !sig.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &sig.generics,
+            "#[server] does not support generics yet",
+        ));
+    }
+    let name = &sig.ident;
+
+    // Return type must be Result<T, E>.
+    let (t_ty, e_ty) = match &sig.output {
+        syn::ReturnType::Type(_, ty) => match &**ty {
+            syn::Type::Path(tp) => {
+                let seg = tp.path.segments.last().ok_or_else(|| {
+                    syn::Error::new_spanned(ty, "#[server] fn must return Result<T, E>")
+                })?;
+                if seg.ident != "Result" {
+                    return Err(syn::Error::new_spanned(
+                        ty,
+                        "#[server] fn must return Result<T, E>",
+                    ));
+                }
+                let args = match &seg.arguments {
+                    syn::PathArguments::AngleBracketed(ab) if ab.args.len() == 2 => ab.args.clone(),
+                    _ => {
+                        return Err(syn::Error::new_spanned(
+                            ty,
+                            "#[server] fn must return Result<T, E> with two type params",
+                        ))
+                    }
+                };
+                let mut it = args.into_iter();
+                (it.next().unwrap(), it.next().unwrap())
+            }
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    ty,
+                    "#[server] fn must return Result<T, E>",
+                ))
+            }
+        },
+        syn::ReturnType::Default => {
+            return Err(syn::Error::new_spanned(
+                sig.fn_token,
+                "#[server] fn must return Result<T, E>",
+            ))
+        }
+    };
+
+    // Args: simple `name: Type` pairs.
+    let mut arg_decls: Vec<TS2> = Vec::new();
+    let mut field_decls: Vec<TS2> = Vec::new();
+    let mut idents: Vec<proc_macro2::Ident> = Vec::new();
+    for arg in &sig.inputs {
+        let FnArg::Typed(pt) = arg else {
+            return Err(syn::Error::new_spanned(
+                arg,
+                "#[server] args must be `name: Type`",
+            ));
+        };
+        let ident = match &*pt.pat {
+            Pat::Ident(pi) => pi.ident.clone(),
+            other => {
+                return Err(syn::Error::new_spanned(
+                    other,
+                    "#[server] args must be simple identifiers",
+                ))
+            }
+        };
+        let ty = &pt.ty;
+        arg_decls.push(quote! { #ident: #ty });
+        field_decls.push(quote! { #vis #ident: #ty });
+        idents.push(ident);
+    }
+
+    let args_name = {
+        let s = name.to_string();
+        let mut chars = s.chars();
+        let first = chars.next().unwrap_or_default().to_ascii_uppercase();
+        format_ident!("{}{}Args", first, chars.collect::<String>())
+    };
+    let server_name = format_ident!("{}_server", name);
+    let handler_name = format_ident!("{}_handler", name);
+    let route_name = format_ident!("{}_route", name);
+
+    Ok(quote! {
+        #[derive(::serde::Serialize, ::serde::Deserialize)]
+        #vis struct #args_name {
+            #(#field_decls,)*
+        }
+
+        #(#attrs)*
+        #vis async fn #name(#(#arg_decls),*) -> ::core::result::Result<#t_ty, #e_ty> {
+            ::ferrum_web::client::call_server(
+                ::core::concat!("/api/", ::core::stringify!(#name)),
+                &#args_name { #(#idents),* },
+            )
+            .await
+            .expect(::core::concat!("ferrum server fn `", ::core::stringify!(#name), "` transport failed"))
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        #vis async fn #server_name(#(#arg_decls),*) -> ::core::result::Result<#t_ty, #e_ty> #block
+
+        #[cfg(not(target_arch = "wasm32"))]
+        #vis async fn #handler_name(
+            headers: ::ferrum_axum::axum::http::HeaderMap,
+            ::ferrum_axum::axum::Json(args): ::ferrum_axum::axum::Json<#args_name>,
+        ) -> ::ferrum_axum::axum::Json<::core::result::Result<#t_ty, #e_ty>> {
+            let _ = &headers;
+            let #args_name { #(#idents),* } = args;
+            ::ferrum_axum::axum::Json(#server_name(#(#idents),*).await)
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        #vis fn #route_name() -> (&'static str, ::ferrum_axum::axum::routing::MethodRouter) {
+            (
+                ::core::concat!("/api/", ::core::stringify!(#name)),
+                ::ferrum_axum::server_fn_route(
+                    ::core::concat!("/api/", ::core::stringify!(#name)),
+                    #handler_name,
+                ),
+            )
+        }
+    })
 }
