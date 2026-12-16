@@ -25,5 +25,5 @@ futures-util = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
-tower = { version = "0.4", features = ["util"] }
+tower = { version = "0.5", features = ["util"] }
 ferrum-testing = { workspace = true }
