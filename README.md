@@ -204,3 +204,9 @@ want to use Ferrum commercially on terms the AGPL does not allow (e.g. in a
 proprietary-closed product or a hosted service without AGPL source
 disclosure), you need a separate commercial license from the copyright
 holder. See [LICENSING.md](LICENSING.md) and [COPYRIGHT](COPYRIGHT).
+
+---
+
+## Configuration
+
+No runtime configuration is required; sensible defaults are built in.
